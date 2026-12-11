@@ -347,7 +347,7 @@ hdc install -r packages/desktop/ohos/entry/build/release/outputs/release/zcode-r
 node packages/desktop/scripts/bundle-ohos.ts --product dev
 node packages/desktop/scripts/sign-ohos.ts --product dev --signing dev
 hdc install -r packages/desktop/ohos/entry/build/dev/outputs/dev/zcode-dev-signed.hap
-hdc shell "aa start -a EntryAbility -b io.github.yuanbaobaoo.zcode.dev"
+hdc shell "aa start -a EntryAbility -b io.github.yuanbaobaoo.zcodex.dev"
 ```
 
 开发包和正式包可以同机共存。

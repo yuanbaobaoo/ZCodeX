@@ -220,7 +220,7 @@ CUA 的每一层都经由 `mcp__node_repl__js`；该工具缺席时，技能加�
 | `ps -ef \| grep ':cua'`                                                             | CUA Helper 是否在跑             | 只有调用过 CUA 才会出现；stop 后应消失                                  |
 | `~/.zcode/cli/rollout/model-io-<sessionId>.jsonl`（开发态在 `cli/debug/`）          | 唯一能证明「模型发了什么」      | 区分模型能力问题与 harness 丢参                                         |
 | MCP 面板                                                                            | 服务器连接状态                  | 面板与故障排查走独立进程；面板绿 ≠ 会话工具面有                         |
-| `devecocli log --bundle-name io.github.yuanbaobaoo.zcode.dev --from 2m`             | 应用 hilog（含 main/host 转发） | 需 `DEVECO_CLI_CLT_PATH`；否则报 "DevEco Studio installation not found" |
+| `devecocli log --bundle-name io.github.yuanbaobaoo.zcodex.dev --from 2m`            | 应用 hilog（含 main/host 转发） | 需 `DEVECO_CLI_CLT_PATH`；否则报 "DevEco Studio installation not found" |
 | `aa start … --ps zcode.selftest perm\|control\|screenshot\|record\|launch:<bundle>` | 免模型自检                      | 先 `aa force-stop`，否则不触发 onCreate                                 |
 | 应用内 Bash（让 Agent 执行）                                                        | 读应用命名空间 `~/.zcode/...`   | shell 域读不到应用命名空间；反之亦然                                    |
 
@@ -234,9 +234,9 @@ hdc-direct shell "ps -ef | grep -E 'node .*server.mjs' | grep -v grep"
 hdc-direct shell "ps -ef | grep ':cua' | grep -v grep"
 
 # 免模型自检（先 force-stop）
-hdc-direct shell "aa force-stop io.github.yuanbaobaoo.zcode.dev"
-hdc-direct shell "aa start -a EntryAbility -b io.github.yuanbaobaoo.zcode.dev --ps zcode.selftest screenshot"
-devecocli log --bundle-name io.github.yuanbaobaoo.zcode.dev --from 1m | grep -E "screenshot ok|record stopped|launch dispatched|bridge ready"
+hdc-direct shell "aa force-stop io.github.yuanbaobaoo.zcodex.dev"
+hdc-direct shell "aa start -a EntryAbility -b io.github.yuanbaobaoo.zcodex.dev --ps zcode.selftest screenshot"
+devecocli log --bundle-name io.github.yuanbaobaoo.zcodex.dev --from 1m | grep -E "screenshot ok|record stopped|launch dispatched|bridge ready"
 ```
 
 ### 12.4 排查经验

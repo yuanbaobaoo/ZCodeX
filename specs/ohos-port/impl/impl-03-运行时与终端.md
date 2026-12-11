@@ -8,7 +8,7 @@
 ## 进程模型
 
 ```
-HAP（io.github.yuanbaobaoo.zcode）
+HAP（io.github.yuanbaobaoo.zcodex）
  └─ main（Electron main，ArkTS EntryAbility 拉起）
      ├─ renderer / GPU（Chromium 子进程，XComponent 内 web 内容）
      ├─ terminal broker（用户 CLT Node 普通子进程，持有 /usr/bin/zsh -il）

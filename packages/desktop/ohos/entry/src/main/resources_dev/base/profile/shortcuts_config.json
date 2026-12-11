@@ -5,7 +5,7 @@
       "label": "$string:OpenNewWindow_label",
       "wants": [
         {
-          "bundleName": "io.github.yuanbaobaoo.zcode.dev",
+          "bundleName": "io.github.yuanbaobaoo.zcodex.dev",
           "moduleName": "zcode",
           "abilityName": "EntryAbility",
           "parameters": {

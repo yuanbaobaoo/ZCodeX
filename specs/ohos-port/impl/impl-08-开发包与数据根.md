@@ -20,12 +20,12 @@ dev 装机与正式包必须能在同一台设备上共存。共用 `bundleName`
 
 | 项                                  | 正式包                                 | 开发包（ohos:run）                             |
 | ----------------------------------- | -------------------------------------- | ---------------------------------------------- |
-| bundleName                          | `io.github.yuanbaobaoo.zcode`          | `io.github.yuanbaobaoo.zcode.dev`              |
+| bundleName                          | `io.github.yuanbaobaoo.zcodex`         | `io.github.yuanbaobaoo.zcodex.dev`             |
 | HAP 模块名                          | `zcode`                                | `zcode`                                        |
 | 设置页名称（app label）             | `$string:app_name` = `ZCode`           | `$string:app_name_dev` = `ZCode-dev`           |
 | 桌面/启动器名称（ability label）    | `$string:EntryAbility_label` = `ZCode` | `$string:EntryAbility_label_dev` = `ZCode-dev` |
 | 窗口/任务预览标题（页面 `<title>`） | `ZCode`                                | `ZCode-dev`                                    |
-| 快捷方式 `wants.bundleName`         | 正式包名                               | `io.github.yuanbaobaoo.zcode.dev`              |
+| 快捷方式 `wants.bundleName`         | 正式包名                               | `io.github.yuanbaobaoo.zcodex.dev`             |
 | 签名配置                            | `signingConfigs.release`               | `signingConfigs.dev`                           |
 | product / target                    | `release` / `release`                  | `dev` / `dev`                                  |
 | 产物目录                            | `entry/build/release/outputs/release/` | `entry/build/dev/outputs/dev/`                 |
@@ -75,7 +75,7 @@ pnpm ohos:bundle --product dev   # 补 dev product/target + resfile 组装 +
 pnpm ohos:sign --product dev     # 必要时 devecocli（临时改 app.json5 → 还原）
                                  # + product.signingConfig=dev + assembleHap(签名) → zcode-dev-signed.hap
 hdc install -r entry/build/dev/outputs/dev/zcode-dev-signed.hap
-aa force-stop / aa start -b io.github.yuanbaobaoo.zcode.dev
+aa force-stop / aa start -b io.github.yuanbaobaoo.zcodex.dev
 ```
 
 - dev 装机必须签名：未签名 HAP 装不上，`ohos:run` 在 install 前就报可行动错误（登录/连接设备/`--resign`）。
@@ -89,20 +89,20 @@ aa force-stop / aa start -b io.github.yuanbaobaoo.zcode.dev
 
 ### 模块名与升级安装
 
-HAP 模块名固定为 `zcode`（与产品、bundleName 一致）。设备上若已有不同模块名的同包名安装，`hdc install -r` 会报 9568267 `install entry already exist`：
+HAP 模块名固定为 `zcode`：它与 bundleName 相互独立（bundleName 改名不影响模块名），同时是设备端 `bundle/zcode`、`haps/zcode/files` 路径的组成部分。设备上若已有不同模块名的同包名安装，`hdc install -r` 会报 9568267 `install entry already exist`：
 
 - 开发包：`pnpm ohos:run` 检测到模块名不一致时先卸载再重装，数据根 `~/.zcode-dev` 保留；
-- 正式包：先 `hdc uninstall io.github.yuanbaobaoo.zcode` 再装新 HAP，数据根 `~/.zcode` 保留。
+- 正式包：先 `hdc uninstall io.github.yuanbaobaoo.zcodex` 再装新 HAP，数据根 `~/.zcode` 保留。
 
 ### 验收
 
 | Case        | 条件                                   | 期望                                                                                                                     |
 | ----------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| OHOS-DEV-01 | `pnpm ohos:run`                        | 装出 `io.github.yuanbaobaoo.zcode.dev`；设置页与桌面名称均为 `ZCode-dev`                                                 |
+| OHOS-DEV-01 | `pnpm ohos:run`                        | 装出 `io.github.yuanbaobaoo.zcodex.dev`；设置页与桌面名称均为 `ZCode-dev`                                                |
 | OHOS-DEV-02 | 设备上已有正式包，再跑 `ohos:run`      | 两个包同时在设备上，可分别打开；正式包不被覆盖或卸载                                                                     |
 | OHOS-DEV-03 | 首启后查看包信息                       | `bm dump -n <dev bundle>` 的 `label` 为 `$string:app_name_dev`，`EntryAbility.label` 为 `$string:EntryAbility_label_dev` |
 | OHOS-DEV-04 | 开发包「新建窗口」快捷方式             | 拉起开发包自身，不跳到正式包                                                                                             |
-| OHOS-DEV-05 | `pnpm ohos:bundle`                     | 产物包名 `io.github.yuanbaobaoo.zcode`、label `ZCode`；`AppScope/app.json5` bundleName 为正式名                          |
+| OHOS-DEV-05 | `pnpm ohos:bundle`                     | 产物包名 `io.github.yuanbaobaoo.zcodex`、label `ZCode`；`AppScope/app.json5` bundleName 为正式名                         |
 | OHOS-DEV-06 | 本机 build-profile 缺 dev 条目         | `ohos:run` 自动补齐后构建成功；不覆盖已有 signingConfig                                                                  |
 | OHOS-DEV-07 | 生成 dev 签名被中断                    | 下次 dev/bundle 构建从模板重生成 app.json5，不残留开发包名                                                               |
 | OHOS-DEV-08 | 未登录 devecocli / 无设备              | 给出可行动报错（登录/连接设备/`--resign`），不产出错身份包                                                               |

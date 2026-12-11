@@ -37,7 +37,7 @@
         // label 只影响设置页名称；桌面名由 entry 的 dev target 覆盖 ability label。
         // signingConfig 由 devecocli signature generate --product dev 回填，见 impl-08。
         name: 'dev',
-        bundleName: 'io.github.yuanbaobaoo.zcode.dev',
+        bundleName: 'io.github.yuanbaobaoo.zcodex.dev',
         label: '$string:app_name_dev',
         compatibleSdkVersion: '6.0.2(22)',
         targetSdkVersion: '26.0.0',
@@ -76,8 +76,8 @@
   },
   modules: [
     {
-      // 模块名 zcode 与产品、bundleName 一致，同时是设备端 bundle/zcode、haps/zcode/files
-      // 路径的组成部分（specs/ohos-port/impl/impl-03）；srcPath 与模块名是独立字段。
+      // 模块名保持 zcode 不变（同时是设备端 bundle/zcode、haps/zcode/files 路径的组成部分，
+      // specs/ohos-port/impl/impl-03）；模块名与 bundleName 相互独立，srcPath 与模块名也是独立字段。
       name: 'zcode',
       srcPath: './entry',
       targets: [

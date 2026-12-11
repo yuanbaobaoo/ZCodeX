@@ -161,7 +161,7 @@ hdc-direct list targets
 hdc-direct -t "$ZCODE_HDC_TARGET" shell id
 
 # 应用 hilog（含 main/host 转发；dev 包名）
-devecocli log --bundle-name io.github.yuanbaobaoo.zcode.dev --from 2m
+devecocli log --bundle-name io.github.yuanbaobaoo.zcodex.dev --from 2m
 
 # 系统事件（MMI、ability、SELinux）；缓冲区有限，重启即丢
 hdc-direct shell "hilog -x"

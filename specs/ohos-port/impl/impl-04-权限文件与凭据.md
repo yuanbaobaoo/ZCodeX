@@ -39,7 +39,7 @@
 | `openPermissionOnSetting(ctx, perm)`      | **仅** manual_settings         | 直接打开该权限的系统设置页（since 22）                         |
 
 - `12100014` 不是运行时缺陷：`CONTROL_DEVICE` / `ACCESS_USER_FULL_DISK` 是 manual_settings，弹窗类 API 不接受这种类型。`requestPermissionOnSetting` 不接受这种类型，请求它们必然失败。
-- manual_settings 权限只能由用户在设置页手动开启；API 不可用时回退 `startAbility({ bundleName: 'com.huawei.hmos.settings', …, uri: 'application_info_entry', parameters: { pushParams: 'io.github.yuanbaobaoo.zcode' } })` 到应用信息页。
+- manual_settings 权限只能由用户在设置页手动开启；API 不可用时回退 `startAbility({ bundleName: 'com.huawei.hmos.settings', …, uri: 'application_info_entry', parameters: { pushParams: 'io.github.yuanbaobaoo.zcodex' } })` 到应用信息页。
 - 设置页开关要求应用**先停止**（运行中切换会提示"请关闭应用后修改"且可能不生效）；`atm perm -g/-c` 只对 user_grant 生效，manual_settings 无法脚本授权。
 - manual_settings 的「屏幕共享」开关还会触发**生物识别确认**；本产品不依赖它（见 §3）。
 - PC 上窗口覆盖/切回不触发 ability 的 `onForeground`/`onBackground`，权限状态回流要用轮询（[文件与目录权限](#文件与目录权限)）。
