@@ -3,8 +3,8 @@
 
 export type OhosReleaseVersionKind = "base" | "dev" | "fix" | "patch";
 
-// zcode-ohos 仓库首页；帮助菜单、About 弹窗等 UI 入口的 GitHub 链接统一从此处取。
-export const OHOS_GITHUB_REPO_URL = "https://github.com/yuanbaobaoo/zcode-ohos";
+// ZCodeX 仓库首页；帮助菜单、About 弹窗等 UI 入口的 GitHub 链接统一从此处取。
+export const OHOS_GITHUB_REPO_URL = "https://github.com/yuanbaobaoo/ZCodeX";
 // 问题上报入口：帮助菜单「问题上报」用系统默认浏览器打开。
 export const OHOS_GITHUB_ISSUES_URL = `${OHOS_GITHUB_REPO_URL}/issues`;
 
@@ -144,6 +144,14 @@ export interface OhosGithubReleaseInfo {
   htmlUrl: string;
 }
 
+/**
+ * GitHub release 页地址：更新弹窗「前往下载」的跳转目标。
+ * 一律用仓库常量拼出，不采信数据源返回的 html_url（代理等第三方中转不能决定跳转目标）。
+ */
+export function ohosReleasePageUrl(tagName: string): string {
+  return `${OHOS_GITHUB_REPO_URL}/releases/tag/${encodeURIComponent(tagName)}`;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object";
 }
@@ -215,48 +223,6 @@ export function parseOhosReleaseAtomFeed(xml: string): OhosGithubReleaseInfo | n
     title: tagName,
     markdown: null,
     ...(releaseDate ? { releaseDate } : {}),
-    htmlUrl: `https://github.com/yuanbaobaoo/zcode-ohos/releases/tag/${encodeURIComponent(tagName)}`,
-  };
-}
-
-/**
- * 解析 git smart-http refs 公告（`/info/refs?service=git-upload-pack`），取可解析的最大
- * tag。用于 GitCode 镜像版本探测（无限流，无 release 内容）；跳转地址仍指向 GitHub
- * release 页。端点选型依据见 specs/ohos-port/impl/impl-02。
- */
-export function pickLatestOhosTagFromGitRefAdvertisement(
-  body: string,
-): OhosGithubReleaseInfo | null {
-  let latest: OhosReleaseVersion | null = null;
-  let latestTag = "";
-  for (const line of body.split("\n")) {
-    // 注解 tag 会紧跟一行 `refs/tags/x^{}`（peeled 到 commit），跳过避免同 tag 重复。
-    if (line.includes("^{}")) {
-      continue;
-    }
-    const match = /refs\/tags\/(\S+)/.exec(line);
-    if (!match?.[1]) {
-      continue;
-    }
-    const tagName = match[1];
-    const parsed = parseOhosReleaseVersion(tagName);
-    if (!parsed) {
-      continue;
-    }
-    if (!latest || compareOhosReleaseVersions(parsed, latest) > 0) {
-      latest = parsed;
-      latestTag = tagName;
-    }
-  }
-
-  if (!latest || !latestTag) {
-    return null;
-  }
-
-  return {
-    version: latestTag.startsWith("v") ? latestTag.slice(1) : latestTag,
-    title: latestTag,
-    markdown: null,
-    htmlUrl: `https://github.com/yuanbaobaoo/zcode-ohos/releases/tag/${encodeURIComponent(latestTag)}`,
+    htmlUrl: ohosReleasePageUrl(tagName),
   };
 }

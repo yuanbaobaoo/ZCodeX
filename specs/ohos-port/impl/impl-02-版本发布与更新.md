@@ -61,15 +61,15 @@ main 运行时从 `out/metadata/build-meta.json` 的 `ohosReleaseVersion` 读（
 
 ## 2 更新检查
 
-| 项         | 值                                                                                                                                    |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| 数据源     | `GET https://api.github.com/repos/yuanbaobaoo/zcode-ohos/releases/latest`                                                             |
-| 请求头     | `Accept: application/vnd.github+json` 加 `User-Agent`（GitHub API 必需）                                                              |
-| 超时与上限 | 10s / 响应体 1MiB（对齐 forceUpdateGuard 的做法）                                                                                     |
-| 节奏       | 启动查一次，之后轮询：窗口不可见 15 分钟、可见 2 分钟（复用 `AUTO_UPDATE_POLL_INTERVAL_MS` / `AUTO_UPDATE_VISIBLE_POLL_INTERVAL_MS`） |
-| 字段映射   | `tag_name` → 版本，`body` → 更新日志 markdown，`published_at` → 发布日期，`html_url` → 「前往下载」目标                               |
-| 判定       | `compareOhosReleaseTags(latestTag, 本地版本) > 0`（tag 版包装），且这个版本没被用户跳过                                               |
-| 通道       | GitHub latest 只返回最新正式 release（自动排除 draft / prerelease），单通道；跳过记录存 `skippedElectronUpdateVersions["ohos"]`       |
+| 项         | 值                                                                                                                                         |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 数据源     | `GET https://api.github.com/repos/yuanbaobaoo/ZCodeX/releases/latest`                                                                      |
+| 请求头     | `Accept: application/vnd.github+json` 加 `User-Agent`（GitHub API 必需）                                                                   |
+| 超时与上限 | 10s / 响应体 1MiB（对齐 forceUpdateGuard 的做法）                                                                                          |
+| 节奏       | 启动查一次，之后轮询：窗口不可见 15 分钟、可见 2 分钟（复用 `AUTO_UPDATE_POLL_INTERVAL_MS` / `AUTO_UPDATE_VISIBLE_POLL_INTERVAL_MS`）      |
+| 字段映射   | `tag_name` → 版本，`body` → 更新日志 markdown，`published_at` → 发布日期，`html_url` → 「前往下载」目标（代理路径改用常量拼的 release 页） |
+| 判定       | `compareOhosReleaseTags(latestTag, 本地版本) > 0`（tag 版包装），且这个版本没被用户跳过                                                    |
+| 通道       | GitHub latest 只返回最新正式 release（自动排除 draft / prerelease），单通道；跳过记录存 `skippedElectronUpdateVersions["ohos"]`            |
 
 ### 状态与事件
 
@@ -81,9 +81,8 @@ main 运行时从 `out/metadata/build-meta.json` 的 `ohosReleaseVersion` 读（
       ├─ 启动检查 + 15/2 分钟轮询，三级数据源依次降级：
       │    ① api.github.com /releases/latest（含更新日志）
       │    ② github.com /releases.atom（tag+日期，无日志正文）
-      │    ③ gitcode.com 镜像 /info/refs?service=git-upload-pack（仅 tag 探测；
-      │       git smart-http 纯协议无限流，镜像无 release 内容）
-      │    所有源的跳转地址（htmlUrl）一律指向 GitHub release 页——镜像只做版本探测。
+      │    ③ gh-proxy.com 代理：依次代理 ① 的 API 与 ② 的 atom
+      │    所有源的跳转地址（htmlUrl）一律是常量拼的 GitHub release 页。
       │    ├─ 有新版且未跳过 → menuState = update-available
       │    │    { version, channel:"ohos", releaseNotes, externalDownload:true, downloadUrl }
       │    │    ├─ renderer 弹窗（复用 UpdateStatusDialog，仅 before-download 相位）
@@ -104,14 +103,14 @@ electron-updater 的 Linux 系统包路径（AppImage 之外的 deb / 原生通�
 1. **net.request 只认单参 options 形式**。写成 `net.request(url, {headers})` 会触发 `TypeError: "listener" argument must be function`；必须写成 `net.request({url, headers, session})`。
 2. **更新请求必须直连**。main 从用户 zsh 环境（登录快照）拿到代理变量后，Chromium net 栈经代理访问 api.github.com 会被 404 拒绝；改用独立 partition 的 direct session（`setProxy({mode:"direct"})`）走 TUN 直连就正常。
 3. **api.github.com 的匿名配额常态超限**。代理共享出口 IP，每小时 60 次的配额基本恒为 403 `rate limit exceeded`，所以常态路径是降级到 `github.com/.../releases.atom`：网页端点没有 API 限额，取首个 entry 的 tag 和时间，无更新日志正文。本仓库 CI 从不发 prerelease，首 entry 和 latest 语义一致。
-4. **GitHub 整站不可达时用镜像兜底**。GitCode 镜像（gitcode.com/yuanbaobaoo/zcode-ohos）只有 tag 没有 release；它的 Gitee 风格 API 匿名配额不可靠（429），tags 页面是 SPA 空壳；可靠的探测端点是 git smart-http 公告 `/.git/info/refs?service=git-upload-pack`（纯协议、无限流，含全部 refs/tags，注解 tag 的 `^{}` peeled 行要跳过）。镜像只用来探版本，弹窗跳转和下载仍然走 GitHub。
-5. **外链统一用系统浏览器**。`shell.openExternal` 拉起默认浏览器，「前往下载」「问题上报（GitHub issues）」都走 `platform.openExternal` → main `shell.openExternal`，不用应用内窗口承载外部网站。
+4. **外链统一用系统浏览器**。`shell.openExternal` 拉起默认浏览器，「前往下载」「问题上报（GitHub issues）」都走 `platform.openExternal` → main `shell.openExternal`，不用应用内窗口承载外部网站。
+5. **GitHub 不可达时由 gh-proxy.com 代理**。`https://gh-proxy.com/` 前缀拼在原 URL 前即可取到 GitHub 资源：代理 API 返回与直连一致的 release JSON，代理 atom 返回同结构的 feed。代理是第三方中转，它返回的 `html_url` 不采信——跳转地址一律用仓库常量拼的 GitHub release 页；代理只参与版本查询，不参与下载与跳转。
 
 ## 3 与桌面更新流的差异
 
 | 能力                  | Win / mac / Linux                    | OHOS                                             |
 | --------------------- | ------------------------------------ | ------------------------------------------------ |
-| 查询源                | zcode.z.ai manifest（YAML）          | GitHub latest API，失败降级 atom                 |
+| 查询源                | zcode.z.ai manifest（YAML）          | GitHub latest API，失败降级 atom 与代理          |
 | stable / preview 通道 | 设置项 + API 参数                    | 没有（单通道），设置项隐藏                       |
 | 自动下载              | `autoDownloadAndInstallUpdates` 设置 | 不适用，设置项隐藏                               |
 | 下载安装              | 应用内下载 → 重启安装                | 系统浏览器打开发布页，用户手动装                 |
@@ -131,14 +130,14 @@ electron-updater 的 Linux 系统包路径（AppImage 之外的 deb / 原生通�
 
 ## 5 帮助菜单与 About 定制
 
-帮助入口（问号菜单）和 About 弹窗按 zcode-ohos 的产品形态定制：
+帮助入口（问号菜单）和 About 弹窗按 ZCodeX 的产品形态定制：
 
 | 入口             | 行为                                                                           |
 | ---------------- | ------------------------------------------------------------------------------ |
-| 用户社群         | 不提供（上游社群渠道和 zcode-ohos 无关）                                       |
+| 用户社群         | 不提供（上游社群渠道和 ZCodeX 无关）                                           |
 | 给产品提需求     | 不提供（站内反馈表单指向上游渠道）                                             |
 | 问题上报         | `openExternal` 用系统浏览器打开 GitHub issues（常量 `OHOS_GITHUB_ISSUES_URL`） |
-| 前往下载（更新） | 同一条链路，`shell.openExternal` 打开 release 页（见 §2「真机实证」第 5 条）   |
+| 前往下载（更新） | 同一条链路，`shell.openExternal` 打开 release 页（见 §2「真机实证」第 4 条）   |
 
 OHOS 的帮助菜单「关于 ZCode」打开主 renderer 的 `AboutDialog`，不创建 `BrowserWindow`，因此没有 Ability 启动页和系统窗口动画。版本显示构建注入的 `ZCODE_VERSION`，仓库链接用 `OHOS_GITHUB_REPO_URL`，不显示版权行。
 

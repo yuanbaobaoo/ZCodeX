@@ -1,20 +1,21 @@
-// 鸿蒙更新检查：三级数据源降级（GitHub API → atom → gitcode 镜像），规则见 impl-02。
+// 鸿蒙更新检查：三级数据源降级（GitHub API → atom → gh-proxy 代理），规则见 impl-02。
 // 解析与排序在 @zcode/shared 的 ohosReleaseVersion.ts；网络收口镜像 forceUpdateGuard.ts。
 
 import {
   mapGithubReleaseToUpdateInfo,
+  ohosReleasePageUrl,
   parseOhosReleaseAtomFeed,
-  pickLatestOhosTagFromGitRefAdvertisement,
   type OhosGithubReleaseInfo,
 } from "@zcode/shared";
 import type { Session } from "electron";
 
 export const OHOS_GITHUB_LATEST_RELEASE_API_URL =
-  "https://api.github.com/repos/yuanbaobaoo/zcode-ohos/releases/latest";
+  "https://api.github.com/repos/yuanbaobaoo/ZCodeX/releases/latest";
 export const OHOS_GITHUB_RELEASES_ATOM_URL =
-  "https://github.com/yuanbaobaoo/zcode-ohos/releases.atom";
-export const OHOS_GITCODE_INFO_REFS_URL =
-  "https://gitcode.com/yuanbaobaoo/zcode-ohos.git/info/refs?service=git-upload-pack";
+  "https://github.com/yuanbaobaoo/ZCodeX/releases.atom";
+// 第三方 GitHub 代理前缀：直连 GitHub 不可达时的兜底，只参与版本查询。
+// 拼在原 URL 前即可代理该资源；代理不带任何凭据，返回的 html_url 也不采信。
+export const OHOS_GITHUB_PROXY_BASE = "https://gh-proxy.com/";
 
 const OHOS_UPDATE_REQUEST_TIMEOUT_MS = 10_000;
 const OHOS_UPDATE_MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -22,7 +23,6 @@ const OHOS_UPDATE_MAX_RESPONSE_BYTES = 1024 * 1024;
 export async function fetchLatestOhosRelease(options: {
   apiUrl?: string;
   atomUrl?: string;
-  gitcodeRefsUrl?: string;
   fetchImpl?: () => Promise<unknown>;
 }): Promise<OhosGithubReleaseInfo> {
   if (options.fetchImpl) {
@@ -34,10 +34,11 @@ export async function fetchLatestOhosRelease(options: {
     return mapped;
   }
 
+  const apiUrl = options.apiUrl ?? OHOS_GITHUB_LATEST_RELEASE_API_URL;
+  const atomUrl = options.atomUrl ?? OHOS_GITHUB_RELEASES_ATOM_URL;
+
   try {
-    const release = await requestGithubResource(
-      options.apiUrl ?? OHOS_GITHUB_LATEST_RELEASE_API_URL,
-    );
+    const release = await requestGithubResource(apiUrl);
     const mapped = mapGithubReleaseToUpdateInfo(release);
     if (!mapped) {
       throw new Error("ohos update check response missing tag_name/html_url");
@@ -46,24 +47,38 @@ export async function fetchLatestOhosRelease(options: {
   } catch (apiError) {
     // 配额超限（403/429）是共享出口 IP 的常态；其他失败（断网、5xx）也一并降级。
     try {
-      const xml = await requestGithubResourceText(options.atomUrl ?? OHOS_GITHUB_RELEASES_ATOM_URL);
+      const xml = await requestGithubResourceText(atomUrl);
       const mapped = parseOhosReleaseAtomFeed(xml);
       if (mapped) {
         return mapped;
       }
     } catch {
-      // 继续尝试镜像
+      // atom 也失败：走代理层
     }
 
-    // 国内镜像兜底：git smart-http refs 公告，纯 git 协议无限流，仅探测 tag。
-    const refs = await requestGithubResourceText(
-      options.gitcodeRefsUrl ?? OHOS_GITCODE_INFO_REFS_URL,
-    );
-    const mapped = pickLatestOhosTagFromGitRefAdvertisement(refs);
-    if (!mapped) {
-      throw apiError;
+    // 第三级：GitHub 代理。代理前缀直接拼在原 URL 前，依次代理 API 与 atom。
+    // 代理是第三方中转：返回的 html_url 不采信，跳转地址一律用常量拼的 GitHub release 页。
+    try {
+      const release = await requestGithubResource(OHOS_GITHUB_PROXY_BASE + apiUrl);
+      const mapped = mapGithubReleaseToUpdateInfo(release);
+      if (mapped) {
+        return { ...mapped, htmlUrl: ohosReleasePageUrl(mapped.title) };
+      }
+    } catch {
+      // 代理 API 失败：继续尝试代理 atom
     }
-    return mapped;
+
+    try {
+      const xml = await requestGithubResourceText(OHOS_GITHUB_PROXY_BASE + atomUrl);
+      const mapped = parseOhosReleaseAtomFeed(xml);
+      if (mapped) {
+        return mapped;
+      }
+    } catch {
+      // 代理 atom 也失败：抛回 API 错误
+    }
+
+    throw apiError;
   }
 }
 
