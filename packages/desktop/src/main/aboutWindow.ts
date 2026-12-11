@@ -13,8 +13,9 @@ interface CustomAboutDialogHtmlInput {
 /**
  * About 卡片设计宽度；BrowserWindow 创建窗口时使用同一数值。
  *
- * 宽度由「仓库地址必须单行展示」反推：13px 下 `https://github.com/yuanbaobaoo/zcode-ohos`
- * 在 SF Pro 约 273px、HarmonyOS Sans 约 260px。内容区 = 宽度 - 卡片左右 padding(15 + 15)，
+ * 宽度由「仓库地址必须单行展示」反推：13px 下 `https://github.com/yuanbaobaoo/ZCodeX`
+ * 更短于旧地址，留余量按旧地址量得 SF Pro 约 273px、HarmonyOS Sans 约 260px。
+ * 内容区 = 宽度 - 卡片左右 padding(15 + 15)，
  * 剩下的余量用于吸收不同系统字体的字宽差异；之前 256px（内容区 222px）会让地址在连字符处折行。
  */
 export const ABOUT_DIALOG_WIDTH = 320;

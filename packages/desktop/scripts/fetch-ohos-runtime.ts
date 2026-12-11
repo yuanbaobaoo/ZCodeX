@@ -27,7 +27,7 @@ const ohosRoot = resolve(desktopRoot, "ohos");
 
 const ZIP_SHA256 = "5caab8b2ad33a1b9389abdc3d1d171c84e9dd66670adaf14c632ef1d0e95240a";
 const DEFAULT_URL =
-  "https://github.com/yuanbaobaoo/zcode-ohos/releases/download/tools/electron-ohos-v40.0.1.20260928.2.zip";
+  "https://github.com/yuanbaobaoo/ZCodeX/releases/download/tools/electron-ohos-v40.0.1.20260928.2.zip";
 
 // zip 内 tar.gz 的路径前缀与各文件 sha256；启动器必须与 .so 同源（spec 01）。
 const TAR_PREFIX = "libelectron/ohos_hap/electron/libs/arm64-v8a";

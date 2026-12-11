@@ -319,7 +319,7 @@ describe("WorkspaceHelpMenuButton", () => {
       expect(item).toBeDefined();
       await item!.onSelect?.();
       expect(captured.openExternal).toHaveBeenCalledExactlyOnceWith(
-        "https://github.com/yuanbaobaoo/zcode-ohos/issues",
+        "https://github.com/yuanbaobaoo/ZCodeX/issues",
       );
     }
   });

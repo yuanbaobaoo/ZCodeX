@@ -18,7 +18,7 @@ export function createHelpMenuActionHandlers({
   intl: IntlInstance;
 }): HelpMenuActionHandlers {
   return {
-    // 问题上报不再走站内反馈表单：zcode-ohos 的问题追踪统一收口到 GitHub issues，
+    // 问题上报不再走站内反馈表单：ZCodeX 的问题追踪统一收口到 GitHub issues，
     // 经 openExternal 用系统默认浏览器打开（与 OAuth 登录拉起浏览器同一链路）。
     openIssueReport: () => {
       platform.openExternal(OHOS_GITHUB_ISSUES_URL);

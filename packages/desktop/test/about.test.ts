@@ -54,7 +54,7 @@ describe("about", () => {
       applicationName: "ZCode Desktop App",
       appVersion: appleSiliconSnapshot.appVersion,
       githubLabel: "Github: ",
-      githubUrl: "https://github.com/yuanbaobaoo/zcode-ohos",
+      githubUrl: "https://github.com/yuanbaobaoo/ZCodeX",
       optimizationLine: "Optimized for Apple Silicon.",
       versionLabel: "version",
       okButtonLabel: "OK",
@@ -65,8 +65,8 @@ describe("about", () => {
     expect(html).toContain("Optimized for Apple Silicon.");
     expect(html).toContain("Github: ");
     expect(html).toContain('class="github-link"');
-    expect(html).toContain('href="https://github.com/yuanbaobaoo/zcode-ohos"');
-    expect(html).toContain(">https://github.com/yuanbaobaoo/zcode-ohos</a");
+    expect(html).toContain('href="https://github.com/yuanbaobaoo/ZCodeX"');
+    expect(html).toContain(">https://github.com/yuanbaobaoo/ZCodeX</a");
     expect(html).not.toContain("Copyright ©");
     expect(html).toContain('class="ok-button"');
     expect(html).toContain(">OK</button>");
@@ -88,7 +88,7 @@ describe("about", () => {
       applicationName: "ZCode Desktop App",
       appVersion: appleSiliconSnapshot.appVersion,
       githubLabel: "Github：",
-      githubUrl: "https://github.com/yuanbaobaoo/zcode-ohos",
+      githubUrl: "https://github.com/yuanbaobaoo/ZCodeX",
       optimizationLine: "已针对 Apple Silicon 优化。",
       versionLabel: "版本",
       okButtonLabel: "确定",
@@ -98,7 +98,7 @@ describe("about", () => {
     expect(html).toContain("已针对 Apple Silicon 优化。");
     expect(html).toContain("Github：");
     expect(html).toContain('class="github-link"');
-    expect(html).toContain('href="https://github.com/yuanbaobaoo/zcode-ohos"');
+    expect(html).toContain('href="https://github.com/yuanbaobaoo/ZCodeX"');
     expect(html).not.toContain("版权所有");
     expect(html).toContain(">确定</button>");
   });
@@ -108,7 +108,7 @@ describe("about", () => {
       applicationName: "ZCode Desktop App",
       appVersion: appleSiliconSnapshot.appVersion,
       githubLabel: "Github：",
-      githubUrl: "https://github.com/yuanbaobaoo/zcode-ohos",
+      githubUrl: "https://github.com/yuanbaobaoo/ZCodeX",
       optimizationLine: "",
       versionLabel: "版本",
       okButtonLabel: "确定",

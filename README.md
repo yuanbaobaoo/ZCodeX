@@ -2,10 +2,10 @@
 
 <img src="public/logo/icons/1024x1024.png" alt="ZCode" width="120" />
 
-# ZCode · HarmonyOS
+# ZCodeX: ZCode for HarmonyOS
 
-[![OHOS HAP CI](https://github.com/yuanbaobaoo/zcode-ohos/actions/workflows/ohos-hap.yml/badge.svg)](https://github.com/yuanbaobaoo/zcode-ohos/actions/workflows/ohos-hap.yml)
-[![Release](https://img.shields.io/github/v/release/yuanbaobaoo/zcode-ohos?style=flat-square)](https://github.com/yuanbaobaoo/zcode-ohos/releases)
+[![OHOS HAP CI](https://github.com/yuanbaobaoo/ZCodeX/actions/workflows/ohos-hap.yml/badge.svg)](https://github.com/yuanbaobaoo/ZCodeX/actions/workflows/ohos-hap.yml)
+[![Release](https://img.shields.io/github/v/release/yuanbaobaoo/ZCodeX?style=flat-square)](https://github.com/yuanbaobaoo/ZCodeX/releases)
 [![Platform](https://img.shields.io/badge/platform-HarmonyOS%20PC%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square)](#环境准备)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square)](LICENSE)
 
@@ -70,8 +70,8 @@ pnpm ohos:release            # 正式发布（固定 production）：默认 defa
 
 | 内容                | 链接                                                                                                                                            |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| 最新未签名 HAP      | [ZCode-latest-ohos-arm64-unsigned.hap](https://github.com/yuanbaobaoo/zcode-ohos/releases/latest/download/ZCode-latest-ohos-arm64-unsigned.hap) |
-| 历史版本 / 校验文件 | [Releases](https://github.com/yuanbaobaoo/zcode-ohos/releases)（推 `v<versionName>` tag，CI 自动构建发布，附 sha256）                           |
+| 最新未签名 HAP      | [ZCode-latest-ohos-arm64-unsigned.hap](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64-unsigned.hap) |
+| 历史版本 / 校验文件 | [Releases](https://github.com/yuanbaobaoo/ZCodeX/releases)（推 `v<versionName>` tag，CI 自动构建发布，附 sha256）                           |
 
 装之前要先自己签名：Profile 必须带上面那 7 个受限权限的 ACL，否则装机报 9568289，见
 [自行签名安装](#自行签名安装权限提示)。
@@ -101,7 +101,7 @@ CI 环境直接跳过。同一套判断加 `--check`（`pnpm ohos:check`）时�
 要落盘或提前下载用 `pnpm ohos:setup`：探测（PATH、项目缓存）→ 必要时下载 → 把路径写进 `.env`；
 `.env` 不存在时先从 `.env.example` 生成。已显式 export `DEVECO_CLI_CLT_PATH` 时只报告、不改写 `.env`。
 
-Electron 运行时从 [GitHub Release tools](https://github.com/yuanbaobaoo/zcode-ohos/releases/tag/tools)
+Electron 运行时从 [GitHub Release tools](https://github.com/yuanbaobaoo/ZCodeX/releases/tag/tools)
 的 `electron-ohos-v40.0.1.20260928.2.zip` 取（华为官方原包内容）。要换源设
 `ZCODE_OHOS_ELECTRON_URL`，同样可以写进 `.env`。
 

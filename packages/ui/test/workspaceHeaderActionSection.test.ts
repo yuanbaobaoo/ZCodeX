@@ -291,7 +291,7 @@ describe("WorkspaceHeaderActionSection", () => {
     expect(capturedHeaderHelp.captureWindowScreenshot).not.toHaveBeenCalled();
     expect(capturedHeaderHelp.openExternal).toHaveBeenNthCalledWith(
       1,
-      "https://github.com/yuanbaobaoo/zcode-ohos/issues",
+      "https://github.com/yuanbaobaoo/ZCodeX/issues",
     );
     expect(capturedHeaderHelp.openCommunity).not.toHaveBeenCalled();
     expect(capturedHeaderHelp.openExternal).toHaveBeenNthCalledWith(2, "https://zcode.z.ai/docs");
@@ -320,7 +320,7 @@ describe("WorkspaceHeaderActionSection", () => {
 
     // 问题上报跳 GitHub issues 不再依赖截图，截图失败不影响跳转。
     expect(capturedHeaderHelp.openExternal).toHaveBeenCalledWith(
-      "https://github.com/yuanbaobaoo/zcode-ohos/issues",
+      "https://github.com/yuanbaobaoo/ZCodeX/issues",
     );
   });
 

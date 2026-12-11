@@ -155,7 +155,7 @@ describe("WindowsCaptionMenuButton", () => {
     expect(capturedWindowsCaptionMenu.captureWindowScreenshot).not.toHaveBeenCalled();
     // 问题上报统一跳 GitHub issues（系统默认浏览器），不再打开站内反馈表单。
     expect(capturedWindowsCaptionMenu.openExternal).toHaveBeenCalledWith(
-      "https://github.com/yuanbaobaoo/zcode-ohos/issues",
+      "https://github.com/yuanbaobaoo/ZCodeX/issues",
     );
     expect(capturedWindowsCaptionMenu.openExternal).toHaveBeenCalledWith("https://zcode.z.ai/docs");
     expect(capturedWindowsCaptionMenu.exportLogs).toHaveBeenCalledTimes(1);
