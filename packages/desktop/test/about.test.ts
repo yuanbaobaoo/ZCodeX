@@ -71,8 +71,8 @@ describe("about", () => {
     expect(html).toContain('class="ok-button"');
     expect(html).toContain(">OK</button>");
     expect(html).toContain('class="app-logo"');
-    expect(html).toContain('viewBox="0 0 256 218"');
-    expect(html).toContain("linear-gradient(180deg, #000000 0%, #151718 100%)");
+    expect(html).toContain('viewBox="0 0 1024 1024"');
+    expect(html).toContain('id="zcodex-about-bg"');
     expect(html).toContain('class="about-window"');
     expect(html).toContain("border-radius: 0");
     expect(html).toContain("background: var(--about-primary)");

@@ -1,0 +1,24 @@
+/* 启动期品牌图标的呼吸动效：3 秒后开始，1.8 秒一轮，透明度 1 → 0.4 → 1 无限循环。 */
+@keyframes zcodex-logo-breathe {
+  0% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.4;
+  }
+
+  100% {
+    opacity: 1;
+  }
+}
+
+.zcodex-logo-breathe {
+  animation: zcodex-logo-breathe 1.8s linear 3s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zcodex-logo-breathe {
+    animation: none;
+  }
+}

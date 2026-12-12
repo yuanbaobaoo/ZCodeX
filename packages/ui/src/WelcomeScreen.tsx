@@ -710,13 +710,13 @@ function LoginPanelHeader({
 
 function LoginPanelLogo() {
   return (
-    // 登录 logo 壳是固定深色底，边框不能跟随浅色主题 token，否则浅色主题下边框过重。
+    // 登录 logo 直接渲染新标志位图（自带深色圆角底），不再叠加深色底座与描边。
     <div
-      className="relative flex size-16 items-center justify-center rounded-2xl bg-[linear-gradient(180deg,#000000_0%,#151718_100%)] text-[#ffffff] shadow-lg/20 before:pointer-events-none before:absolute before:inset-0 before:rounded-2xl before:border before:border-[rgba(255,255,255,0.1)]"
-      aria-label="ZCode"
+      className="relative flex size-16 items-center justify-center"
+      aria-label="ZCodeX"
       role="img"
     >
-      <ZCodeAboutLogo className="h-auto w-10" />
+      <ZCodeAboutLogo className="size-full" />
     </div>
   );
 }

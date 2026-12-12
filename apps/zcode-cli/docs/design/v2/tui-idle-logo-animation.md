@@ -3,7 +3,7 @@
 ## Goal
 
 When a new TUI session has no user or agent messages yet, the message viewport
-should not look like a large blank area. It should render a lightweight ZCODE
+should not look like a large blank area. It should render a lightweight ZCodeX
 terminal character logo placeholder with a subtle terminal-text shimmer.
 
 ## Scope
@@ -26,8 +26,9 @@ terminal character logo placeholder with a subtle terminal-text shimmer.
 
 ## Rendering Contract
 
-The empty transcript renderer returns a small ZCODE block-and-box-drawing logo
-for OpenTUI React to place inside the existing message viewport.
+The empty transcript renderer returns a small ZCodeX block-character logo
+for OpenTUI React to place inside the existing message viewport. The logo is
+six rows tall and 35 columns wide.
 
 When the transcript content is shorter than the available message viewport, the
 placeholder container must stretch with the scrollbox content and vertically
@@ -71,7 +72,7 @@ permission handling, or terminal cleanup.
 
 ## Tests
 
-- The TUI renders the visible ZCODE logo rows before the first message.
+- The TUI renders the visible ZCodeX logo rows before the first message.
 - The transcript renders the placeholder when its message list is empty.
 - The empty transcript logo is vertically centered in the available message viewport.
 - The transcript removes the placeholder as soon as a real message is present.

@@ -1,5 +1,7 @@
 declare module "*.css";
 declare module "@zcode/ui/styles.css";
+// Vite 资源导入：品牌标志等 svg 以 URL 形式引用，打包器会按体积内联成 data URL。
+declare module "*.svg";
 // core-js 不带类型声明，polyfills.ts 只做副作用导入。
 declare module "core-js/stable/*";
 

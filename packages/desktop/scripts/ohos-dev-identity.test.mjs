@@ -27,10 +27,10 @@ describe("dev 窗口标题", () => {
   }
 
   it("把 <title> 改成 -dev，且幂等", async () => {
-    const root = await makeStaged("<!doctype html><html><head><title>ZCode</title></head></html>");
+    const root = await makeStaged("<!doctype html><html><head><title>ZCodeX</title></head></html>");
     expect(applyDevWindowTitle(root)).toBe(true);
     expect(await readFile(join(root, "out/renderer/index.html"), "utf-8")).toContain(
-      "<title>ZCode-dev</title>",
+      "<title>ZCodeX-dev</title>",
     );
     expect(applyDevWindowTitle(root)).toBe(false);
   });

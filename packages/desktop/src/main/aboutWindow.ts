@@ -108,17 +108,13 @@ export function createCustomAboutDialogHtml(input: CustomAboutDialogHtmlInput): 
         display: flex;
         align-items: center;
         justify-content: center;
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 12px;
-        background: linear-gradient(180deg, #000000 0%, #151718 100%);
-        color: #ffffff;
-        box-shadow: 0 10px 13px -3px rgb(0 0 0 / 0.2), 0 4px 5px -3px rgb(0 0 0 / 0.2);
       }
 
       .app-logo {
-        width: 30px;
-        height: auto;
+        width: 52px;
+        height: 52px;
         display: block;
+        filter: drop-shadow(0 10px 13px rgb(0 0 0 / 0.2)) drop-shadow(0 4px 5px rgb(0 0 0 / 0.2));
       }
 
       .title {
@@ -219,21 +215,70 @@ export function createCustomAboutDialogHtml(input: CustomAboutDialogHtmlInput): 
           <div class="app-icon" aria-hidden="true">
             <svg
               xmlns="http://www.w3.org/2000/svg"
-              width="118"
-              height="100"
+              width="1024"
+              height="1024"
               fill="none"
-              viewBox="0 0 256 218"
+              viewBox="0 0 1024 1024"
               class="app-logo"
               focusable="false"
             >
+              <defs>
+                <linearGradient
+                  id="zcodex-about-bg"
+                  gradientUnits="userSpaceOnUse"
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="1024"
+                >
+                  <stop offset="0" stop-color="#161819" />
+                  <stop offset="1" stop-color="#020202" />
+                </linearGradient>
+                <linearGradient
+                  id="zcodex-about-z"
+                  gradientUnits="userSpaceOnUse"
+                  x1="723"
+                  y1="212"
+                  x2="300.5"
+                  y2="811"
+                >
+                  <stop offset="0" stop-color="#FFF07A" />
+                  <stop offset="1" stop-color="#F59E0B" />
+                </linearGradient>
+                <linearGradient
+                  id="zcodex-about-x"
+                  gradientUnits="userSpaceOnUse"
+                  x1="300"
+                  y1="212"
+                  x2="723"
+                  y2="811"
+                >
+                  <stop offset="0" stop-color="#F59E0B" />
+                  <stop offset="0.27" stop-color="#F59E0B" />
+                  <stop offset="0.73" stop-color="#FFF07A" />
+                  <stop offset="1" stop-color="#FFF07A" />
+                </linearGradient>
+              </defs>
+              <rect width="1024" height="1024" rx="144" fill="url(#zcodex-about-bg)" />
               <path
-                fill="currentColor"
-                d="M134.4 0.130152L116.48 25.6022C113.665 29.5699 109.054 32.0019 104.064 32.0019H6.3999V0C6.3999 0.130149 134.4 0.130152 134.4 0.130152Z"
+                d=" M308.18 300.00 L416.18 300.00 L714.82 723.00 L606.82 723.00 Z"
+                fill="url(#zcodex-about-x)"
               />
-              <path fill="currentColor" d="M256 0.130127L102.401 217.732H0L153.599 0.130127H256Z" />
               <path
-                fill="currentColor"
-                d="M121.601 217.732L139.65 192.134C142.465 188.166 147.076 185.734 152.067 185.734H249.604V217.736H121.601V217.732Z"
+                d=" M529.00 212.00 L917.00 212.00 L494.11 811.00 L106.11 811.00 Z"
+                fill="url(#zcodex-about-bg)"
+              />
+              <path
+                d=" M177.00 212.00 L529.00 212.00 L473.45 290.69 A22 22 0 0 1 455.47 300.00 L177.00 300.00 Z"
+                fill="#FFFFFF"
+              />
+              <path
+                d=" M549.66 732.31 A22 22 0 0 1 567.63 723.00 L846.00 723.00 L846.00 811.00 L494.11 811.00 Z"
+                fill="#FFFFFF"
+              />
+              <path
+                d=" M583.00 212.00 L863.00 212.00 L440.11 811.00 L160.11 811.00 Z"
+                fill="url(#zcodex-about-z)"
               />
             </svg>
           </div>

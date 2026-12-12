@@ -364,9 +364,24 @@ function buildNativeArtifact(target: string): boolean {
 }
 
 function stageRuntimeResources() {
-  // 与 electron-builder extraResources 映射一致（config/、glm/、tools/、icon）。
+  // 与 electron-builder extraResources 映射一致（config/、glm/、tools/）。
   copyPruned(join(repoRoot, "config"), join(resResourcesDir, "config"));
-  copyFileSync(join(desktopRoot, "build", "icon.png"), join(resResourcesDir, "icon.png"));
+  // 运行时图标与鸿蒙启动器图标同源：AppScope/media/app_icon.png（1024×1024 RGBA）。
+  // 桌面 / Android / Chrome 的图标各自独立，不参与此处暂存。
+  const launcherIcon = join(
+    ohosProjectRoot,
+    "AppScope",
+    "resources",
+    "base",
+    "media",
+    "app_icon.png",
+  );
+  if (!existsSync(launcherIcon)) {
+    throw new Error(
+      `鸿蒙启动器图标缺失：${launcherIcon}。该图标由 packages/desktop/build/zcodex-app-icon-ohos.svg 栅格化得到。`,
+    );
+  }
+  copyFileSync(launcherIcon, join(resResourcesDir, "icon.png"));
   log("resources", "app icon staged");
 
   // OHOS 首选 sqlite 后端：双份复制（resfile app 根 + HAP libs，host 进程 require 有

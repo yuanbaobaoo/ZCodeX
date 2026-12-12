@@ -293,14 +293,11 @@
         height: 18px;
         place-items: center;
         border-radius: 6px;
-        color: white;
-        background: linear-gradient(180deg, #000, #151718);
-        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
       }
 
       .brand-mark svg {
-        width: 11px;
-        height: auto;
+        width: 100%;
+        height: 100%;
       }
 
       .plan-name {
@@ -568,13 +565,68 @@
               <div class="ticket-heading">
                 <span class="brand">
                   <span class="brand-mark">
-                    <svg viewBox="0 0 256 218" fill="currentColor" aria-hidden="true">
-                      <path d="M134.4.13 116.48 25.6A15 15 0 0 1 104.06 32H6.4V0Z" />
-                      <path d="M256 .13 102.4 217.73H0L153.6.13Z" />
-                      <path d="m121.6 217.73 18.05-25.6a15 15 0 0 1 12.42-6.4h97.54v32Z" />
+                    <svg viewBox="0 0 1024 1024" aria-hidden="true">
+                      <defs>
+                        <linearGradient
+                          id="zcodex-hero-bg"
+                          gradientUnits="userSpaceOnUse"
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="1024"
+                        >
+                          <stop offset="0" stop-color="#161819" />
+                          <stop offset="1" stop-color="#020202" />
+                        </linearGradient>
+                        <linearGradient
+                          id="zcodex-hero-z"
+                          gradientUnits="userSpaceOnUse"
+                          x1="723"
+                          y1="212"
+                          x2="300.5"
+                          y2="811"
+                        >
+                          <stop offset="0" stop-color="#FFF07A" />
+                          <stop offset="1" stop-color="#F59E0B" />
+                        </linearGradient>
+                        <linearGradient
+                          id="zcodex-hero-x"
+                          gradientUnits="userSpaceOnUse"
+                          x1="300"
+                          y1="212"
+                          x2="723"
+                          y2="811"
+                        >
+                          <stop offset="0" stop-color="#F59E0B" />
+                          <stop offset="0.27" stop-color="#F59E0B" />
+                          <stop offset="0.73" stop-color="#FFF07A" />
+                          <stop offset="1" stop-color="#FFF07A" />
+                        </linearGradient>
+                      </defs>
+                      <rect width="1024" height="1024" rx="144" fill="url(#zcodex-hero-bg)" />
+                      <path
+                        d=" M308.18 300.00 L416.18 300.00 L714.82 723.00 L606.82 723.00 Z"
+                        fill="url(#zcodex-hero-x)"
+                      />
+                      <path
+                        d=" M529.00 212.00 L917.00 212.00 L494.11 811.00 L106.11 811.00 Z"
+                        fill="url(#zcodex-hero-bg)"
+                      />
+                      <path
+                        d=" M177.00 212.00 L529.00 212.00 L473.45 290.69 A22 22 0 0 1 455.47 300.00 L177.00 300.00 Z"
+                        fill="#FFFFFF"
+                      />
+                      <path
+                        d=" M549.66 732.31 A22 22 0 0 1 567.63 723.00 L846.00 723.00 L846.00 811.00 L494.11 811.00 Z"
+                        fill="#FFFFFF"
+                      />
+                      <path
+                        d=" M583.00 212.00 L863.00 212.00 L440.11 811.00 L160.11 811.00 Z"
+                        fill="url(#zcodex-hero-z)"
+                      />
                     </svg>
                   </span>
-                  <span>ZCODE</span>
+                  <span>ZCodeX</span>
                 </span>
                 <span id="plan-name" class="plan-name"></span>
               </div>

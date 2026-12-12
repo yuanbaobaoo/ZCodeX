@@ -2,11 +2,11 @@
   "string": [
     {
       "name": "app_name",
-      "value": "ZCode"
+      "value": "ZCodeX"
     },
     {
       "name": "app_name_dev",
-      "value": "ZCode-dev"
+      "value": "ZCodeX-dev"
     }
   ]
 }
