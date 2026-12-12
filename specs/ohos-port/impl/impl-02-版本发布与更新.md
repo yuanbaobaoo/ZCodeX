@@ -18,16 +18,16 @@
 
 ```json
 {
-  "version": "4.0.0", // zcode core，随上游同步
+  "version": "4.2.0", // zcode core，随上游同步
   "ohos": { "patch": 4 } // OHOS 补丁序号，本仓库维护
 }
 ```
 
-| 场景                     | versionName                 | versionCode   | 产物名                                          |
-| ------------------------ | --------------------------- | ------------- | ----------------------------------------------- |
-| `ohos:bundle`，patch = 8 | `4.0.0-ohos-patch8`         | 40,000,508    | `ZCode-4.0.0-patch8-ohos-arm64-unsigned.hap`    |
-| `ohos:bundle`，patch = 0 | `4.0.0`（基线，不带补丁号） | 40,000,000    | `ZCode-4.0.0-ohos-arm64-unsigned.hap`           |
-| `ohos:run`（dev）        | `4.0.0-ohos-patch8-dev`     | 1,000,000,000 | 不产资产，包名 `…zcode.dev`、桌面名 `ZCode-dev` |
+| 场景                     | versionName                 | versionCode   | 产物名                                            |
+| ------------------------ | --------------------------- | ------------- | ------------------------------------------------- |
+| `ohos:bundle`，patch = 8 | `4.0.0-ohos-patch8`         | 40,000,508    | `ZCode-4.0.0-patch8-ohos-arm64-unsigned.hap`      |
+| `ohos:bundle`，patch = 0 | `4.0.0`（基线，不带补丁号） | 40,000,000    | `ZCode-4.0.0-ohos-arm64-unsigned.hap`             |
+| `ohos:run`（dev）        | `4.0.0-ohos-patch8-dev`     | 1,000,000,000 | 不产资产，包名 `…zcodex.dev`、桌面名 `ZCodeX-dev` |
 
 - **versionCode 公式**：`(major*10000 + minor*100 + patch) * 1000 + seq`；seq 取值 base/dev = 0、fix = N（1–499）、patch = 500+N（501–999）。
 - **单调性**：`4.0.0-ohos-patch8` = 40,000,508 < `4.0.1` = 40,010,000，跨基线恒增；int32 范围内（major ≤ 214）。
@@ -97,6 +97,8 @@ main 运行时从 `out/metadata/build-meta.json` 的 `ohosReleaseVersion` 读（
 互斥复用现有的 `checkForUpdatesInFlight` / generation 机制，轮询只在 idle 或 update-available 态进入。
 
 electron-updater 的 Linux 系统包路径（AppImage 之外的 deb / 原生通道）会用 `sudo -n -v` 探授权。该调用在鸿蒙上会触发 main 的 libuv spawn 崩溃，所以 `isLinuxSystemPackageUpdate()` 里有 `isOhosRuntime()` 短路；它还要求 `app.isPackaged`（OHOS 恒 false），两道检查之后不可达。
+
+上游桌面更新流自带安装器验签界面（`UpdateStatusDialog` 的 `installVerificationKind`，只在「已下载」相位生效），它随上游代码带入；OHOS 分支永不进入 download-progress / update-downloaded 相位，验签界面不出现，鸿蒙保持「外部下载」形态。`autoUpdater.ts` 的 Windows 验签 import 取上游写法（`readWindowsAuthenticodeSignature`）。
 
 ### 真机实证的平台事实（HAD-W32 / HarmonyOS 7）
 

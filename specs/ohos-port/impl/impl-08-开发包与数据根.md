@@ -18,18 +18,18 @@ dev 装机与正式包必须能在同一台设备上共存。共用 `bundleName`
 
 ### 身份表（唯一事实源）
 
-| 项                                  | 正式包                                 | 开发包（ohos:run）                             |
-| ----------------------------------- | -------------------------------------- | ---------------------------------------------- |
-| bundleName                          | `io.github.yuanbaobaoo.zcodex`         | `io.github.yuanbaobaoo.zcodex.dev`             |
-| HAP 模块名                          | `zcode`                                | `zcode`                                        |
-| 设置页名称（app label）             | `$string:app_name` = `ZCode`           | `$string:app_name_dev` = `ZCode-dev`           |
-| 桌面/启动器名称（ability label）    | `$string:EntryAbility_label` = `ZCode` | `$string:EntryAbility_label_dev` = `ZCode-dev` |
-| 窗口/任务预览标题（页面 `<title>`） | `ZCode`                                | `ZCode-dev`                                    |
-| 快捷方式 `wants.bundleName`         | 正式包名                               | `io.github.yuanbaobaoo.zcodex.dev`             |
-| 签名配置                            | `signingConfigs.release`               | `signingConfigs.dev`                           |
-| product / target                    | `release` / `release`                  | `dev` / `dev`                                  |
-| 产物目录                            | `entry/build/release/outputs/release/` | `entry/build/dev/outputs/dev/`                 |
-| 产物名                              | `zcode-release-*.hap`                  | `zcode-dev-*.hap`                              |
+| 项                                  | 正式包                                  | 开发包（ohos:run）                              |
+| ----------------------------------- | --------------------------------------- | ----------------------------------------------- |
+| bundleName                          | `io.github.yuanbaobaoo.zcodex`          | `io.github.yuanbaobaoo.zcodex.dev`              |
+| HAP 模块名                          | `zcode`                                 | `zcode`                                         |
+| 设置页名称（app label）             | `$string:app_name` = `ZCodeX`           | `$string:app_name_dev` = `ZCodeX-dev`           |
+| 桌面/启动器名称（ability label）    | `$string:EntryAbility_label` = `ZCodeX` | `$string:EntryAbility_label_dev` = `ZCodeX-dev` |
+| 窗口/任务预览标题（页面 `<title>`） | `ZCodeX`                                | `ZCodeX-dev`                                    |
+| 快捷方式 `wants.bundleName`         | 正式包名                                | `io.github.yuanbaobaoo.zcodex.dev`              |
+| 签名配置                            | `signingConfigs.release`                | `signingConfigs.dev`                            |
+| product / target                    | `release` / `release`                   | `dev` / `dev`                                   |
+| 产物目录                            | `entry/build/release/outputs/release/`  | `entry/build/dev/outputs/dev/`                  |
+| 产物名                              | `zcode-release-*.hap`                   | `zcode-dev-*.hap`                               |
 
 规则：
 
@@ -55,7 +55,7 @@ dev 装机与正式包必须能在同一台设备上共存。共用 `bundleName`
 
 | 覆盖项                                 | 值                                                     | 为什么                                                                                                                                                                 |
 | -------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `source.abilities[EntryAbility].label` | `$string:EntryAbility_label_dev`                       | product 的 `label` 只管设置页名称，桌面图标名由 module 的 ability label 决定。少了这段，桌面还显示 `ZCode`                                                             |
+| `source.abilities[EntryAbility].label` | `$string:EntryAbility_label_dev`                       | product 的 `label` 只管设置页名称，桌面图标名由 module 的 ability label 决定。少了这段，桌面还显示 `ZCodeX`                                                            |
 | `resource.directories`                 | `["./src/main/resources_dev", "./src/main/resources"]` | 快捷方式 profile 里的 `wants.bundleName` 是写死的包名，hvigor 不替换，只能用 `resources_dev` 下同名的 `shortcuts_config.json` 覆盖。覆盖目录放前面，缺文件时回落主资源 |
 
 #### 签名
@@ -81,9 +81,9 @@ aa force-stop / aa start -b io.github.yuanbaobaoo.zcodex.dev
 - dev 装机必须签名：未签名 HAP 装不上，`ohos:run` 在 install 前就报可行动错误（登录/连接设备/`--resign`）。
 - 正式包走 `release` product：`pnpm ohos:bundle` 产出未签名 HAP，`pnpm ohos:sign --product release --signing release` 用用户自备的 `signingConfigs.release` 签名；CI 只出未签名包。
 - 窗口标题：桌面窗口标题跟随渲染页 `<title>`（Electron 默认行为），页面加载后会覆盖启动时的
-  ability label，导致开发包的 dock/任务预览从 `ZCode-dev` 变回 `ZCode`。`ohos:run` 给
+  ability label，导致开发包的 dock/任务预览从 `ZCodeX-dev` 变回 `ZCodeX`。`ohos:run` 给
   `build-ohos.ts` 传 `--dev-identity`，只把 HAP 内组装副本的 `out/renderer/index.html`
-  标题设为 `ZCode-dev`（幂等，不碰本地 `out/`）；正式打包不传该开关，标题保持 `ZCode`。
+  标题设为 `ZCodeX-dev`（幂等，不碰本地 `out/`）；正式打包不传该开关，标题保持 `ZCodeX`。
 - `--hqf` 增量（`run` 专用，实现见 `packages/desktop/scripts/ohos-hqf.ts`）：产物目录 `entry/build/dev/outputs/dev/`；hqf 的打包与签名在 hvigor 里一步完成；`patch.json` 的 `bundleName` 取自 `AppScope/app.json5`（hvigor 不认 product 级覆盖），所以构建 hqf 期间临时改成开发包名、结束还原；`bm quickfix` 应用时不带 `-b`，依赖 hqf 自身身份，所以先按开发包名确认已安装，否则回落全量。
 - 基线文件按包名分文件（`build/zcode-dev-baseline-<bundle>.json`），开发/正式互不影响无差异时早退。
 
@@ -98,20 +98,20 @@ HAP 模块名固定为 `zcode`：它与 bundleName 相互独立（bundleName 改
 
 | Case        | 条件                                   | 期望                                                                                                                     |
 | ----------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| OHOS-DEV-01 | `pnpm ohos:run`                        | 装出 `io.github.yuanbaobaoo.zcodex.dev`；设置页与桌面名称均为 `ZCode-dev`                                                |
+| OHOS-DEV-01 | `pnpm ohos:run`                        | 装出 `io.github.yuanbaobaoo.zcodex.dev`；设置页与桌面名称均为 `ZCodeX-dev`                                               |
 | OHOS-DEV-02 | 设备上已有正式包，再跑 `ohos:run`      | 两个包同时在设备上，可分别打开；正式包不被覆盖或卸载                                                                     |
 | OHOS-DEV-03 | 首启后查看包信息                       | `bm dump -n <dev bundle>` 的 `label` 为 `$string:app_name_dev`，`EntryAbility.label` 为 `$string:EntryAbility_label_dev` |
 | OHOS-DEV-04 | 开发包「新建窗口」快捷方式             | 拉起开发包自身，不跳到正式包                                                                                             |
-| OHOS-DEV-05 | `pnpm ohos:bundle`                     | 产物包名 `io.github.yuanbaobaoo.zcodex`、label `ZCode`；`AppScope/app.json5` bundleName 为正式名                         |
+| OHOS-DEV-05 | `pnpm ohos:bundle`                     | 产物包名 `io.github.yuanbaobaoo.zcodex`、label `ZCodeX`；`AppScope/app.json5` bundleName 为正式名                        |
 | OHOS-DEV-06 | 本机 build-profile 缺 dev 条目         | `ohos:run` 自动补齐后构建成功；不覆盖已有 signingConfig                                                                  |
 | OHOS-DEV-07 | 生成 dev 签名被中断                    | 下次 dev/bundle 构建从模板重生成 app.json5，不残留开发包名                                                               |
 | OHOS-DEV-08 | 未登录 devecocli / 无设备              | 给出可行动报错（登录/连接设备/`--resign`），不产出错身份包                                                               |
 | OHOS-DEV-09 | 两包读写用户数据                       | dev 包使用 `~/.zcode-dev`，正式包保持 `~/.zcode`（[开发包数据根](#开发包数据根)）                                        |
-| OHOS-DEV-10 | dev 包启动完成后悬停 dock / 看任务预览 | 标题保持 `ZCode-dev`，不回落成 `ZCode`                                                                                   |
+| OHOS-DEV-10 | dev 包启动完成后悬停 dock / 看任务预览 | 标题保持 `ZCodeX-dev`，不回落成 `ZCodeX`                                                                                 |
 
 ### 非目标
 
-- **数据目录已隔离**：开发包 `~/.zcode-dev`、正式包 `~/.zcode`，实现见 [开发包数据根](#开发包数据根)。
+- **数据根已隔离，隔离范围是数据根本身**：开发包 `~/.zcode-dev`、正式包 `~/.zcode`，实现见 [开发包数据根](#开发包数据根)。隔离范围不含记忆目录：`packages/services/src/memory/memoryService.ts` 的 `getProjectMemoriesRoot()` 固定 `{homedir}/.zcode/cli/memories/projects`，agent 侧只读 `ZCODE_DATA_BASE_DIR`、不读 `ZCODE_DATA_ROOT_DIR`，开发包与正式包共用同一处记忆（收尾项见 [plan-01](../plan/plan-01-待实施与路线图.md)）。
 - 不为 Desktop 的源码开发/Preview 通道引入独立身份。
 - 不改正式包的身份、签名与产物名，不做开发包↔正式包的数据迁移或同步。
 
@@ -146,7 +146,8 @@ HAP 模块名固定为 `zcode`：它与 bundleName 相互独立（bundleName 改
 #### 上游 seam
 
 - `packages/services/src/paths.ts`：`getZCodeDataRootDir()` 优先返回 `ZCODE_DATA_ROOT_DIR`，**只认绝对路径**；相对路径与空值回落 `{dataBaseDir}/.zcode`。
-- `packages/desktop/src/main/desktopDataBaseDirBootstrap.ts`：`setting.json` 引导路径跟随数据根（`{root}/v2/setting.json`），否则正式包的自定义 `dataBaseDir` 会覆盖 dev 的隔离。
+- `packages/services/src/setting/settingService.ts`：设置文件路径由 `bootstrapSettingsFile()` 解析——`ZCODE_DESKTOP_HOME_DIR` 优先（桌面 e2e 独立 home），否则 `getZCodeDataRootDir()/v2/setting.json`；设置实例读写与启动迁移校验（`verifyConfiguredDataDirectoryMigrationOnStartup`）同用这一份解析，不绕开数据根。
+- `packages/desktop/src/main/desktopDataBaseDirBootstrap.ts`：main 的启动引导——`resolveBootstrapSettingsFile()` 按数据根取 `{root}/v2/setting.json`，`applyEarlyDataBaseDirBootstrap()` 在 logger / crashReporter 之前读出 `dataBaseDir` 并 `setDataBaseDir()`（正式包的自定义 `dataBaseDir` 因此不会覆盖 dev 的隔离），同时删除 `ZCODE_CREDENTIALS_FILE` env。
 
 #### 用户 shell 快照与凭据
 
@@ -158,7 +159,7 @@ HAP 模块名固定为 `zcode`：它与 bundleName 相互独立（bundleName 改
 | 层   | 文件                                                                                                                                            | 内容                                                   |
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | 上游 | `packages/services/src/paths.ts`                                                                                                                | `ZCODE_DATA_ROOT_DIR` seam                             |
-| 上游 | `packages/desktop/src/main/desktopDataBaseDirBootstrap.ts`                                                                                      | 设置引导跟随数据根                                     |
+| 上游 | `packages/desktop/src/main/desktopDataBaseDirBootstrap.ts`                                                                                      | 启动引导按数据根读 `setting.json` 并应用 `dataBaseDir` |
 | 下游 | `packages/services/src/ohos/ohosDevDataRoot.ts`                                                                                                 | 标记识别 + 数据根/会话库 env 注入（main 与 host 共用） |
 | 下游 | `packages/services/src/ohos/ohosUserShellEnv.ts`                                                                                                | host 入口按标记自设 dev 根（早于 shell 快照合并）      |
 | 下游 | `packages/desktop/src/main/desktopEarlyOhosEnvBootstrap.ts`                                                                                     | main：真实 home / 沙箱两分支应用 dev 根并打日志        |
@@ -195,6 +196,7 @@ HAP 模块名固定为 `zcode`：它与 bundleName 相互独立（bundleName 改
 | 把"不可用"自动当"损坏"清凭据               | 设备锁屏/钥匙串未解锁时会误删正常登录（`systemCredentialCipher.ts` 明确禁止）              |
 | 私钥/密码进 CI                             | 安全底线；CI 只出 unsigned                                                                 |
 | 把 `.app` 当可安装包分发                   | `hdc install` 直接 9568446（正确通道见 [plan-01](../plan/plan-01-待实施与路线图.md) P1-1） |
+| 鸿蒙上执行更换数据目录（数据目录迁移）     | 过渡性拒绝：`updateDataBaseDirForWindow` 在发起拷贝前抛错（`Data directory migration is not supported on OHOS`）；迁移链的 SQLite URI 打开在随包绑定上的可用性未验证。完整适配见 [plan-01](../plan/plan-01-待实施与路线图.md) |
 
 ### 8 未决项与残余风险
 

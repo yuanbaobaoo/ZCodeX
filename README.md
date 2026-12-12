@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="public/logo/icons/1024x1024.png" alt="ZCode" width="120" />
+<img src="public/logo/icons/1024x1024.png" alt="ZCodeX" width="120" />
 
 # ZCodeX: ZCode for HarmonyOS
 
@@ -19,6 +19,7 @@
 
 | 日期       | 上游版本 | 主要内容                                                                                                                                                  |
 | ---------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-11 | v4.2.0   | Chrome 扩展桥、附件预览、新标签页启动器、Git Review 面板、GLM-5.4 官方型号目录、Google 协议接入、子代理后台运行收尾与 SendMessage 直发、模型重复循环兜底、动态工作流 world.run 授权、数据目录迁移与任务库启动完整性检查、新增西/巴葡/印尼/印地/土耳其界面语言 |
 | 2026-11-23 | v4.0.0   | 预装工具链与文档转换、MCP 热重载与远程恢复、崩溃重启与会话活动关闭确认、草稿预热退役、Agent 回复语言                                                      |
 | 2026-11-16 | v3.18.2  | 扩展宿主、会话控制、受管 worktree、系统凭据安全存储、语音输入、设计插件                                                                                   |
 | 2026-11-05 | v3.17.2  | 子代理权限模式、自定义命令 shell handoff、MCP 失败指引与官方鉴权路由、浏览器本地 HTML 预览、会话远程草稿预热、打包平台依赖裁剪                            |
@@ -37,7 +38,7 @@
 pnpm install                 # 装依赖；只判断三类构建输入是否就绪，不下载、不改文件
 pnpm ohos:setup              # 构建前跑一次：备齐 CLT（约 2.1–2.7GB）、运行时（368MB）、原生输入（13MB）
 pnpm ohos:check              # 可选：同一套判断，缺任一输入时退出 1（CI / 预检用）
-pnpm ohos:run                # 开发：bundle(dev) → sign(dev) → 装机启动（约 30s，独立包名 ZCode-dev）
+pnpm ohos:run                # 开发：bundle(dev) → sign(dev) → 装机启动（约 30s，独立包名 ZCodeX-dev）
 pnpm ohos:bundle             # 打包：未签名正式包（product=release，production 后端）
 pnpm ohos:sign               # 签名：默认签 dev 包；正式包用 --product release --signing release
 pnpm ohos:release            # 正式发布（固定 production）：默认 default 组，无材料跳过签名
@@ -185,15 +186,15 @@ Release 里的 HAP 是未签名的，得自己签名才能装。包内申请了 
 `pnpm ohos:bundle` 只出未签名 HAP；`pnpm ohos:sign` 负责签名（hvigor 的 SignHap）。签名组在
 `build-profile.json5` 的 `signingConfigs[]` 里，product 的 `signingConfig` 选组；材料与密码由使用者维护。
 
-| 签名组    | 谁生成                                                                                                                                                                              | 用途                                                                                                                                                              |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dev`     | devecocli（`devecocli auth login` → `signature generate --product dev`）                                                                                                            | `ohos:run` 的 dev 包（包名 `…zcode.dev`、桌面名 `ZCode-dev`，见 [impl-08](specs/ohos-port/impl/impl-08-开发包与数据根.md)）；材料缺失/过期时 `ohos:sign` 自动生成 |
-| `release` | 使用者自备：AGC 申请调试证书与 Profile 时勾上下列受限权限（ACL），再按 [`build-profile.template.json5`](packages/desktop/ohos/build-profile.template.json5) 的注释填 `release` 条目 | `pnpm ohos:release -- --signing release` / 正式包签名                                                                                                             |
-| 其它      | 使用者自备                                                                                                                                                                          | `pnpm ohos:sign -- --product <p> --signing <name>`                                                                                                                |
+| 签名组    | 谁生成                                                                                                                                                                              | 用途                                                                                                                                                                                     |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dev`     | devecocli（`devecocli auth login` → `signature generate --product dev`）                                                                                                            | `ohos:run` 的 dev 包（包名 `io.github.yuanbaobaoo.zcodex.dev`、桌面名 `ZCodeX-dev`，见 [impl-08](specs/ohos-port/impl/impl-08-开发包与数据根.md)）；材料缺失/过期时 `ohos:sign` 自动生成 |
+| `release` | 使用者自备：AGC 申请调试证书与 Profile 时勾上下列受限权限（ACL），再按 [`build-profile.template.json5`](packages/desktop/ohos/build-profile.template.json5) 的注释填 `release` 条目 | `pnpm ohos:release -- --signing release` / 正式包签名                                                                                                                                    |
+| 其它      | 使用者自备                                                                                                                                                                          | `pnpm ohos:sign -- --product <p> --signing <name>`                                                                                                                                       |
 
 - `storePassword` / `keyPassword` 必须是 DevEco/devecocli 生成的加密串（依赖 storeFile 同级的
   `material/` 目录），不能手写明文。
-- Profile 与包名强绑定：dev 用 `….zcode.dev`、正式用 `…zcode`，不一致会停在 SignHap（00303074）。
+- Profile 与包名强绑定：dev 用 `io.github.yuanbaobaoo.zcodex.dev`、正式用 `io.github.yuanbaobaoo.zcodex`，不一致会停在 SignHap（00303074）。
 - `ohos:release` 固定 production、只使用 `release` product（不产出 dev 包）。
 - CI 跑 `pnpm ohos:release`，默认签名组 `default`（没有材料时跳过签名、只发未签名包）；
   配好 `signingConfigs.release` 后，把仓库 Variables 的 `OHOS_SIGNING_GROUP` 设为 `release`，CI 即产出签名包。

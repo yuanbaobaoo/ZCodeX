@@ -9,7 +9,7 @@
 同步上游之后，很多代码"在"，但在鸿蒙上要么跑不起来，要么跑法变了。这份清单把三种情况分开记：直接用不了的、有入口但点不动的、能用但和上游不同的。排查问题时先来这里对照；上游下次同步时，也别把已经改过的地方当成原样代码。
 
 清单按 A / B / C 分。C 再拆两半：C1 是用户能感觉到的限制，C2 是内部实现换了做法（动这些地方前先看 C2）。
-标 ▲ 的项与上游 v4.0.0 基线相关。上游没有、为鸿蒙新加的能力见本文下一节 [鸿蒙新增能力](#鸿蒙新增能力)。
+标 ▲ 的项与上游 v4.2.0 基线相关。上游没有、为鸿蒙新加的能力见本文下一节 [鸿蒙新增能力](#鸿蒙新增能力)。
 
 维护：上游同步后逐项核对一遍，A/B 有变化就改这里；只要是换了机制的实现都进 C2，并把"上游怎么做、我们怎么做、代价是什么"写清楚，免得下次同步照着上游把它改回去。
 
@@ -24,6 +24,8 @@
 | Web、Server 独立部署            | 不打包也不发布                                             | 非交付面                                                                |
 | iOS 模拟器插件                  | 插件装了，一跑预检就失败                                   | 预检要求 darwin 和 Xcode                                                |
 | HNP（`electron.hnp`）           | `hnpPackages` 注释停用                                     | 随 HAP 安装 native package 报 9568407（见 impl-11「禁止恢复」）         |
+| Chrome 扩展桥 ▲                 | 上游代码入库，鸿蒙入口整体短路：main 不注册扩展 IPC、不启动本地桥，preload 不暴露 4 个能力位（`getChromeExtensionBridgeStatus` 等），设置页扩展连接行整行隐藏；HAP 不携带扩展目录 | 鸿蒙浏览器是否支持 MV3 扩展 + `chrome.debugger`、扩展目录跨应用可读、loopback 互通都无证据，待真机确认（见 plan-01）；`shell.openPath(目录)` 恒报成功但不打开（impl-03） |
+| 「用 ZCode 打开文件」▲          | 上游三入口（macOS `open-file`、启动参数、`second-instance`）随上游带入；鸿蒙不新增入口，外部文件进会话走碰一碰投送（impl-09） | `open-file` 按 Electron 文档是 macOS 专属事件，鸿蒙上是否触发未实测；启动参数与 `second-instance` 是否带文件路径待真机确认（见 plan-01）   |
 
 ### B · 有入口，但用不了
 
@@ -31,9 +33,11 @@
 | ---------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
 | 预装工具链 ▲                       | 帮助菜单入口保留但置灰，点了没反应；后台进程照常起，五个工具都"没有可用目标"，装不了 | 清单只有 darwin/arm64 的五个资源，没有 linux-arm64/OHOS 目标（impl-03） |
 | 文档转换（Office / PDF）           | 技能还在，真正执行时找不到托管 python 和 LibreOffice，报"预装未就绪"后停下           | 依赖上一条；系统里也没装这两样                                          |
-| Chrome 数据导入                    | 设置里能点，但必然失败，报 `chrome_import_not_supported`                             | 探测只认 mac/win/linux 的 Chrome 安装路径                               |
+| Chrome 数据导入                    | 入口保留但按钮禁用，带专属说明（`settings.browser.import.ohosUnsupported`）          | `platform.isOhos` 直接禁用；鸿蒙也没有可探测的 Chrome 安装路径          |
 | 桌面更新偏好（自动下载、预览通道） | 设置页这两项直接隐藏                                                                 | 没有自更新，留着也没用（impl-02）                                       |
 | Docker 远程连接                    | 入口还在，选中就提示"鸿蒙设备不支持 Docker 连接"                                     | 设备上没有 docker CLI（impl-03）                                        |
+| 「默认浏览器」设置 ▲               | 设置页下拉可见、可保存；选 Chrome / Edge 时扩展连接行整行隐藏（能力位不暴露），浏览器控制也只有内置浏览器可用 | 下拉随上游扩展桥设置带入；鸿蒙扩展桥入口短路（见 A 档 Chrome 扩展桥行） |
+| 更换数据目录 ▲                     | 设置里能发起，但在发起拷贝前就被拒绝（main 抛 `Data directory migration is not supported on OHOS`） | 迁移链用 `file://…?mode=rw` 这类 URI 打开任务库，随包 SQLite 绑定的 `sqlite3_open_v2` 不带 `SQLITE_OPEN_URI`，可用性未验证；完整适配见 plan-01（impl-08） |
 
 > 当前决策：预装工具链/文档转换**不适配、不排期**，B 档保持现状。评估依据与重启条件见 [defer-02 预装工具与文档环境](../defer/defer-02-预装工具与文档环境.md)；不要据此开工。
 
@@ -67,7 +71,8 @@
 | JIT 内存        | 沙箱允许 RWX                                                  | 靠 sqlite 原生绑定初始化时的 `prctl(jit)` 解锁                                                                  | 解锁动作寄生在原生绑定里（impl-03）                                                                                    |
 | 电脑控制        | macOS Helper 进程加 broker socket                             | ArkTS HAR 跑在独立 `:cua` 进程（按需拉起），文件桥通信；真屏截图/注入（系统光标）                               | 不提供自定义 Agent 指针 overlay，也不声明 `SYSTEM_FLOAT_WINDOW`；权限按"辅助操作 + 截屏"两项聚合（impl-06） |
 | 设备通道        | 官方 `hdc` server                                             | 随包的 `hdc-direct` CLI 直连 hdcd                                                                               | 自成仓库，单独发版（impl-07）                                                                                          |
-| 更新检查        | electron-updater 下完自己装                                   | 查 GitHub Release（API → atom → 代理三级降级），再开浏览器下载                                                  | 不能自动装；请求必须直连（impl-02）                                                                                    |
+| 更新检查        | electron-updater 下完自己装                                   | 查 GitHub Release（API → atom → 代理三级降级），再开浏览器下载——只有外部下载形态；上游的安装器验签界面随上游带入，但鸿蒙不进入「已下载」相位 | 不能自动装；请求必须直连（impl-02）                                                                                    |
+| 任务库启动检查 ▲ | storage worker 开库前读 WAL 证据、校验数据目录迁移回执、按需做完整性检查，再把启动证据传给 `prepareTasksIndexStorage` | host 进程内直接 `prepareTasksIndexStorage`（`prepareHostStorageInProcess`），不启动 Worker、不带启动证据 | 鸿蒙启动时不做任务库完整性检查、不校验迁移回执；收口见 plan-01（impl-03）                                              |
 | 目录与全盘授权  | macOS 的 TCC 授权框                                           | ArkTS 轮询 `checkAccessToken` 写桥文件，再推回 renderer                                                         | 先落沙箱保证能启动、授权后迁回；按需引导（impl-04）                                                                    |
 | 系统栏主题      | `nativeTheme`                                                 | ArkTS `setColorMode` 三态，加窗口主题桥文件                                                                     | 只能深浅跟随，不随内容自适应（impl-05）                                                                                |
 | 打开目录        | `shell.openPath`                                              | 用 `shell.showItemInFolder` 定位                                                                                | 目录语义是"定位"而非"打开"（impl-03）                                                                                  |
@@ -118,7 +123,7 @@
 | 语音输入的权限桥         | ArkWeb 采集时向系统申请麦克风权限                                    | 端口的 `systemPreferences` 没实现，上游那套授权在鸿蒙拿不到麦克风          | impl-09 |
 | 模拟器检测与软件渲染降级 | 识别模拟器、切软件合成（v40）/ ANGLE + SwiftShader，设置页留三态兜底 | 模拟器的 GPU 直通撑不住 Chromium EGL，会直接黑屏                           | impl-05 |
 | 开发包独立身份           | dev 包名、桌面名、窗口标题带后缀，独立调试签名，和正式包同机共存     | 同一台机器既要装正式包，又要装自己构建的包                                 | impl-08 |
-| 开发包独立数据根         | dev 包写 `~/.zcode-dev`，凭据与资产库条目互不作废                    | 资产库按 uid 隔离，共用数据根会互相清登录态                                | impl-08 |
+| 开发包独立数据根         | dev 包写 `~/.zcode-dev`，凭据与资产库条目互不作废；隔离范围不含记忆目录（dev 与正式包共用同一处记忆） | 资产库按 uid 隔离，共用数据根会互相清登录态                                | impl-08 |
 | 设备通道                 | 随包的 `hdc-direct` CLI 加内置 skill，agent 能自己连设备、跑 shell   | 官方 hdc server 在应用沙箱里起不来                                         | impl-07 |
 
 ### Agent 与开发者向

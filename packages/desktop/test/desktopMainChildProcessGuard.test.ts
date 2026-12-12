@@ -16,6 +16,12 @@ const ALLOWED_MAIN_FILES = new Map<string, string>([
   ["autoUpdater.ts", "isOhosRuntime 短路 + app.isPackaged 门禁，非 OHOS 更新通道"],
   ["chromeCredentialManager.ts", "Chrome 导入，desktopPlatform 未暴露"],
   ["chromeExecutableDiscovery.ts", "SUPPORTED_PLATFORMS 门禁"],
+  // 扩展桥 IPC：execFile 仅在 darwin 分支调用（`open -a` 打开浏览器扩展页）；
+  // 鸿蒙上扩展桥入口整体短路（不注册 IPC、不启动监听），非 darwin 分支只把地址写入剪贴板。
+  [
+    "browserView/chromeExtension/chromeExtensionIpc.ts",
+    "execFile 仅 darwin 分支；OHOS 扩展桥入口短路",
+  ],
   ["chromeLocalStorageManager.ts", "Chrome 导入，desktopPlatform 未暴露"],
   ["chromeProfileDiscovery.ts", "Chrome 导入，desktopPlatform 未暴露"],
   ["cuaSystemSettingsWindowWatcher.ts", "platform !== darwin 直接返回"],

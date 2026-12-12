@@ -183,6 +183,13 @@ host 引导 ── 有快照：PATH 整体替换 + 用户键覆盖；无快照�
   有 loader 重定向到 bundle libs，少了 libs 副本 host 就加载失败；产物缺失时 `build-ohos.ts`
   会先自动编译（build.sh 自带 CLT clang 探测），失败即硬失败——静默 WARN 降级会产出装机必崩的包。
 - 约束三：候选的 `existsSync` 落空要计入最终报错（probed-missing），否则看不到首选后端被跳过。
+- 约束四：上游业务文件直接写 ESM 静态 import（`packages/shared/src/sqlite-migrations/` 的 backup /
+  restore / table-snapshot 与 `packages/services/src/onboarding/localUsageEvidence.ts`），运行期钩子拦不住。
+  源码层不改这些文件；鸿蒙打包链 `build-ohos.ts` 在 `stageApp()` 之后对暂存树的 `out/main`、`out/host`、
+  `out/scheduler`、`out/extension-host` 依次执行 `patchOhosNodeSqliteStaticImports`：定位 `loadNodeSqlite`
+  所在 chunk，同目录生成 `ohos-node-sqlite-shim.mjs`，把静态 import 与 `createRequire` 取值点都改写到
+  shim。tsup 直接产出的 `out/` 保留这些静态 import，不是可装机形态——核对产物里的 `node:sqlite`
+  要看打包链暂存树或 HAP。`out/main` 改写失败会中止打包；其余三个图的失败只记一行日志后继续。
 
 ### 15. BLOB 列读取
 

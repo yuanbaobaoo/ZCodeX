@@ -91,6 +91,10 @@
 | ------------------------------------------------ | ------ | ---------------------------------------------------------------------------------------------------------- |
 | hdc server 替代 hdc-direct                       | 不切换 | 沙箱内 server 能起但 `list targets` 恒空；hdc-direct 直连 hdcd 已验证可用，切换无收益                      |
 | 自定义 Agent 指针 overlay（TYPE_FLOAT / 主窗口内） | 否决   | 真机 `setUIContent` timeout、窗口无 leash；主窗口内又只覆盖 ZCode。输入注入直接驱动系统光标（[impl-06](impl-06-本机电脑控制.md) §6） |
+| 鸿蒙启用 Chrome 扩展桥（注册扩展 IPC、启动本地桥、携带扩展目录） | 不启用 | 鸿蒙浏览器是否支持 MV3 扩展 + `chrome.debugger`、扩展目录跨应用可读、loopback 互通都无证据（待真机验证，[plan-01](../plan/plan-01-待实施与路线图.md)）；`shell.openPath(目录)` 恒报成功但不打开。main 入口在 `isOhosRuntime()` 下不注册扩展 IPC、不启动 `chromeExtensionBrowserBridge`，preload 不暴露 4 个能力位（设置页整行隐藏）；`chromeExtensionIpc.ts` 以「execFile 仅 darwin 分支」登记进 `desktopMainChildProcessGuard.test.ts` 白名单，HAP 不携带 `resources/chrome-extension` |
+| 鸿蒙上执行数据目录迁移（更换数据目录）           | 过渡性拒绝 | 迁移链用 `file://…?mode=rw`、`?immutable=1` 与 `{ readOnly: true }` 打开任务库，随包 SQLite 绑定的 `sqlite3_open_v2` 不带 `SQLITE_OPEN_URI`，URI 文件名可用性未验证；`updateDataBaseDirForWindow` 在发起拷贝前抛错（[impl-08](impl-08-开发包与数据根.md)）。完整适配见 [plan-01](../plan/plan-01-待实施与路线图.md) |
+| `node:sqlite` 直接加载（含 project-storage 的坏库恢复） | 统一走 `loadNodeSqlite()` | `project-storage/startup.ts` 与 `task-index-file-recovery.ts`（`loadSqlite()` 委托共享入口）都经 `shared/nodeSqliteCompat.ts`，鸿蒙回退随包 SQLite 绑定；上游业务文件的 ESM 静态 import 不在源码层改动，由鸿蒙打包链在暂存树上改写（[impl-03](impl-03-运行时与终端.md) §14） |
+| host 侧 storage worker 启动证据链（WAL 证据、迁移回执校验、按需完整性检查） | 不启用 | OHOS 不启动 Worker：`storagePreparationProcesses.ts` 的 `prepareHostStorageInProcess` 在 host 进程内直接 `prepareTasksIndexStorage`、不带启动证据——鸿蒙启动时不做任务库完整性检查、不校验迁移回执（[plan-01](../plan/plan-01-待实施与路线图.md)） |
 
 ## 8 验收
 

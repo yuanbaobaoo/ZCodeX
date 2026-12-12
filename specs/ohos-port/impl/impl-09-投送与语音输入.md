@@ -39,6 +39,10 @@
 - 平台合同仅新增可选订阅 `onExternalFilesReceived?`（platform.ts 合法位置之一），Web 工厂不实现（可选成员），mac/win 将来可复用同链路接入「Open With / 拖 Dock」。
 - 落位：沙箱收件箱在**应用沙箱**（`context.filesDir/share-inbox/<batchId>`，按包隔离）；数据侧收件箱在 `ZCODE_DATA_BASE_DIR/share-inbox/<batchId>`，即真实 home 根下的 `share-inbox/`，**不在数据根 `~/.zcode` 里**（base dir 与 data root 是两回事，见 [impl-08](impl-08-开发包与数据根.md)）。因此 dev 包与正式包共用同一个数据侧收件箱；批次投递后写 `DELIVERED_MARKER` 防重投，`batchId` 为 `share-<毫秒时间戳>`。
 
+### 1.1 与上游「用 ZCode 打开文件」入口的关系
+
+`useComposerAttachments`（`packages/ui/src/v4/composer/useComposerAttachments.ts`）里同时存在两条外部文件入口：投送的 `addExternalFilesAsAttachments` 与上游「用 ZCode 打开文件」的 `onOpenAttachmentPaths` 订阅，两条入口互不覆盖、都汇入同一条上传管线。鸿蒙上 `onOpenAttachmentPaths` 不新增入口（`open-file` 按 Electron 文档是 macOS 专属事件，鸿蒙上是否触发未实测；启动参数与 `second-instance` 两条入口是否带文件路径待真机确认，见 [plan-01](../plan/plan-01-待实施与路线图.md)），外部文件进会话走投送。
+
 ### 2 边界与降级（产品规则）
 
 | 场景                                    | 行为                                                                             |
@@ -124,7 +128,7 @@ Composer 麦克风输入在 HarmonyOS PC 上的可用化。产品语义（点击
 
 ### 4 端到端行为
 
-- 已登录、在会话 Composer 点击麦克风 → 系统弹「允许"ZCode"访问你的麦克风？」，副文案正是 `$string:microphone_reason`（「录制语音以使用输入框语音输入」）→ 点「允许」后 Composer 进入录音胶囊态（波形 + 停止按钮），系统栏出现麦克风指示。
+- 已登录、在会话 Composer 点击麦克风 → 系统弹「允许"ZCodeX"访问你的麦克风？」，副文案正是 `$string:microphone_reason`（「录制语音以使用输入框语音输入」）→ 点「允许」后 Composer 进入录音胶囊态（波形 + 停止按钮），系统栏出现麦克风指示。
 - 点停止 → `finish` 后回到空闲态，无错误提示（静音输入没有文字）。
 - **ASR 端到端**：录音期间设备麦克风采集现场语音，停止后服务端识别出整段中文并写入 Composer（随后被发送进会话）。说明 `getUserMedia → PCM16 → voice-input WS → zcode-server ASR → 语音文字` 全链路在 OHOS 上成立。
 - 识别结果不自动发送：需要用户确认后才会进入会话。
@@ -156,7 +160,7 @@ Composer 麦克风输入在 HarmonyOS PC 上的可用化。产品语义（点击
 ### 7 验收场景（真机）
 
 1. **登录态**是前提：登录后主 Composer 出现麦克风；未登录时不出现（真机已确认两种状态各一次）。
-2. 首次点击麦克风 → 系统弹「ZCode 使用麦克风」→ 允许 → 进入录音态，波形随输入变化。
+2. 首次点击麦克风 → 系统弹「ZCodeX 使用麦克风」→ 允许 → 进入录音态，波形随输入变化。
 3. 说话 → 输入框出现语音文字并随识别更新 → 再次点击停止 → 等 `completed` 后变为普通文本。
 4. 拒绝授权 → 回到空闲，toast 提示失败；再次点击会重新触发系统授权。
 5. 录音中打字 / 点发送 → 与点击停止行为一致；最终文本替换语音文字，用户追加内容保留。

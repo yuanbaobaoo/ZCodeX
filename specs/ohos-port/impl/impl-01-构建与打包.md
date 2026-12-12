@@ -15,16 +15,16 @@ macOS / Linux / Windows 三个平台的开发者流程完全一致：`pnpm insta
 
 ```json
 {
-  "version": "4.0.0", // zcode core，随上游同步
+  "version": "4.2.0", // zcode core，随上游同步
   "ohos": { "patch": 4 } // OHOS 补丁序号，本仓库维护
 }
 ```
 
-| 场景                                | versionName                 | versionCode   | 产物名                                          |
-| ----------------------------------- | --------------------------- | ------------- | ----------------------------------------------- |
-| `ohos:bundle`（release），patch = 8 | `4.0.0-ohos-patch8`         | 40,000,508    | `ZCode-4.0.0-patch8-ohos-arm64-unsigned.hap`    |
-| `ohos:bundle`（release），patch = 0 | `4.0.0`（基线，不带补丁号） | 40,000,000    | `ZCode-4.0.0-ohos-arm64-unsigned.hap`           |
-| `ohos:run`（dev）                   | `4.0.0-ohos-patch8-dev`     | 1,000,000,000 | 不产资产，包名 `…zcode.dev`、桌面名 `ZCode-dev` |
+| 场景                                | versionName                 | versionCode   | 产物名                                            |
+| ----------------------------------- | --------------------------- | ------------- | ------------------------------------------------- |
+| `ohos:bundle`（release），patch = 8 | `4.0.0-ohos-patch8`         | 40,000,508    | `ZCode-4.0.0-patch8-ohos-arm64-unsigned.hap`      |
+| `ohos:bundle`（release），patch = 0 | `4.0.0`（基线，不带补丁号） | 40,000,000    | `ZCode-4.0.0-ohos-arm64-unsigned.hap`             |
+| `ohos:run`（dev）                   | `4.0.0-ohos-patch8-dev`     | 1,000,000,000 | 不产资产，包名 `…zcodex.dev`、桌面名 `ZCodeX-dev` |
 
 `pnpm ohos:bundle` 默认就是正式包：`ohos:bundle` 这行脚本在 `package.json` 里自带 `--env production`，
 构建脚本本身不写任何默认环境。要打测试后端的包：
@@ -306,6 +306,14 @@ CI 配置在 `.github/workflows/ohos-hap.yml`，要点：
 配置阶段又强制要求，缺了报 `00304056 Not Found`，所以必须入库。忽略规则因此只锚定根目录的
 `/build-profile.json5`。
 
+### 应用图标
+
+鸿蒙启动器图标 `AppScope/resources/base/media/app_icon.png` 为 1024×1024 RGBA PNG，矢量源是
+`packages/desktop/build/zcodex-app-icon-ohos.svg`：在产品 logo 源基础上把标志以画布中心为基准放大
+1.25 倍，底板圆角矩形与纵向渐变保持不变。`startIcon.png` 是它的同字节副本。启动窗口图
+`startWindowTransparent.png` 为 256×256 全透明 PNG。OHOS 打包时把该启动器图标复制为应用运行时资源
+图标 `resfile/resources/icon.png`。
+
 ## 常用命令
 
 `pnpm ohos:setup` 一次备齐三类输入：CLT（下载 2.1–2.7GB、解压后约 7.5GB，落在
@@ -354,20 +362,21 @@ hdc shell "aa start -a EntryAbility -b io.github.yuanbaobaoo.zcodex.dev"
 
 ## 常见坑
 
-| 现象                                                                         | 原因与处理                                                                                                                                                                               |
-| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "1 秒构建成功"，装上还是上一版                                               | hvigor 增量不感知 resfile 变化。手动装机前清 `packages/desktop/ohos/{.hvigor,entry/build,web_engine/build}`，bundle/dev 脚本已自动处理                                                   |
-| `aa start` 报 10106102                                                       | 设备锁屏。developer mode 不会自动解锁，手动解锁后重试                                                                                                                                    |
-| 看不到应用日志                                                               | console.log 进 hilog（tag `Electron`），默认缓冲几十秒就被系统日志滚没。先 `hdc shell "hilog -G 16M"`，再 `hdc shell "hilog -x -T Electron"`                                             |
-| HAP libs 里 .node/.so 的 md5 对不上                                          | hvigor 会 strip 去符号，正常现象。对账用行为验证，别按 md5 判断产物是否更新                                                                                                              |
-| 报「没有 `<平台>` 的 command-line-tools 自动获取源」                         | 当前平台/架构不在自动获取清单里（清单见 `ohos-clt.ts`）。手动装 CLT 后设 `DEVECO_CLI_CLT_PATH` 或把 `bin/` 加进 PATH                                                                     |
-| 构建报「Electron 运行时或 resfile 资源缺失」                                 | 构建期只校验不下载：先跑 `pnpm ohos:setup`（或单跑 `fetch-ohos-runtime.ts`）                                                                                                             |
-| 构建报「未找到 Node 头文件 / sqlite 融合源」                                 | 同上：`pnpm ohos:setup` 一并备齐原生编译输入（约 13MB），也可手工预热 `ohos-native-deps.ts`                                                                                              |
-| 报 `require is not defined in ES module scope`（`hvigorw.js` / `pm-cli.js`） | CLT 缓存目录缺 CJS 标记：仓库根是 `"type":"module"`。删掉 `packages/desktop/.cache/ohos-clt` 重跑，或在 `<版本>/package.json` 写 `{"type":"commonjs"}`（脚本会自动补，手工拷贝的包不会） |
-| `pnpm ohos:setup` 后多出 `.env`                                              | 预期行为：脚手架生成/回写 CLT 路径。`.env` 已 gitignore，不要提交                                                                                                                        |
-| Windows 报「未找到 command-line-tools（hvigorw）」                           | 手工准备过 CLT 但位置不对：`DEVECO_CLI_CLT_PATH` 要指向 `bin/` 的上一级（Windows 包入口是 `bin\hvigorw.bat`）。不设也行——`pnpm ohos:setup` 会取                                          |
-| Windows 报「未找到 OHOS SDK clang」                                          | Windows 版 SDK 的目标包装器是 sh 脚本，脚本只用 `clang.exe`。确认 `sdk\default\openharmony\native\llvm\bin\clang.exe` 存在，且 `DEVECO_CLI_CLT_PATH` 指向的是 CLT 根（`bin/` 的上一级）  |
-| Windows 报「无法获取 Node 头文件」                                           | 本机 Node 安装不带 `include/node`，且从 npmmirror / nodejs.org 取头文件失败。可手工把 `include/node/node_api.h` 放进 `packages/desktop/.cache/ohos-native/node-headers/node-v<版本>/`    |
+| 现象                                                                         | 原因与处理                                                                                                                                                                                                                                                                                           |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "1 秒构建成功"，装上还是上一版                                               | hvigor 增量不感知 resfile 变化。手动装机前清 `packages/desktop/ohos/{.hvigor,entry/build,web_engine/build}`，bundle/dev 脚本已自动处理                                                                                                                                                               |
+| `aa start` 报 10106102                                                       | 设备锁屏。developer mode 不会自动解锁，手动解锁后重试                                                                                                                                                                                                                                                |
+| 看不到应用日志                                                               | console.log 进 hilog（tag `Electron`），默认缓冲几十秒就被系统日志滚没。先 `hdc shell "hilog -G 16M"`，再 `hdc shell "hilog -x -T Electron"`                                                                                                                                                         |
+| HAP libs 里 .node/.so 的 md5 对不上                                          | hvigor 会 strip 去符号，正常现象。对账用行为验证，别按 md5 判断产物是否更新                                                                                                                                                                                                                          |
+| 报「没有 `<平台>` 的 command-line-tools 自动获取源」                         | 当前平台/架构不在自动获取清单里（清单见 `ohos-clt.ts`）。手动装 CLT 后设 `DEVECO_CLI_CLT_PATH` 或把 `bin/` 加进 PATH                                                                                                                                                                                 |
+| 构建报「Electron 运行时或 resfile 资源缺失」                                 | 构建期只校验不下载：先跑 `pnpm ohos:setup`（或单跑 `fetch-ohos-runtime.ts`）                                                                                                                                                                                                                         |
+| 构建报「未找到 Node 头文件 / sqlite 融合源」                                 | 同上：`pnpm ohos:setup` 一并备齐原生编译输入（约 13MB），也可手工预热 `ohos-native-deps.ts`                                                                                                                                                                                                          |
+| 报 `require is not defined in ES module scope`（`hvigorw.js` / `pm-cli.js`） | CLT 缓存目录缺 CJS 标记：仓库根是 `"type":"module"`。删掉 `packages/desktop/.cache/ohos-clt` 重跑，或在 `<版本>/package.json` 写 `{"type":"commonjs"}`（脚本会自动补，手工拷贝的包不会）                                                                                                             |
+| `pnpm ohos:setup` 后多出 `.env`                                              | 预期行为：脚手架生成/回写 CLT 路径。`.env` 已 gitignore，不要提交                                                                                                                                                                                                                                    |
+| Windows 报「未找到 command-line-tools（hvigorw）」                           | 手工准备过 CLT 但位置不对：`DEVECO_CLI_CLT_PATH` 要指向 `bin/` 的上一级（Windows 包入口是 `bin\hvigorw.bat`）。不设也行——`pnpm ohos:setup` 会取                                                                                                                                                      |
+| Windows 报「未找到 OHOS SDK clang」                                          | Windows 版 SDK 的目标包装器是 sh 脚本，脚本只用 `clang.exe`。确认 `sdk\default\openharmony\native\llvm\bin\clang.exe` 存在，且 `DEVECO_CLI_CLT_PATH` 指向的是 CLT 根（`bin/` 的上一级）                                                                                                              |
+| Windows 报「无法获取 Node 头文件」                                           | 本机 Node 安装不带 `include/node`，且从 npmmirror / nodejs.org 取头文件失败。可手工把 `include/node/node_api.h` 放进 `packages/desktop/.cache/ohos-native/node-headers/node-v<版本>/`                                                                                                                |
+| 跑过 `pnpm typecheck` 后，`--skip-build` 打包或推设备装出的是旧 host 代码    | 根 `pnpm typecheck` 的 `tsc -b` 会把编译输出写进 `packages/desktop/out/host`，覆盖 tsup 产出的 host 入口 `index.js`（`packages/desktop/tsconfig.host.json` 没有设 `noEmit`，与上游一致）；`out/` 的合法生产者只有 tsup。源码变更后跑过类型检查，再用 `--skip-build` 打包或推设备之前必须重新完整构建 |
 
 ### 调试端口（两个，别混）
 

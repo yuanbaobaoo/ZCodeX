@@ -54,6 +54,10 @@
 | resfile 内工具没有执行位 | `rg` / `bfs` / `ugrep` 在 bundle 内无执行位，agent Bash 直接调用会 permission denied | 在 agent bundle 的 staging 侧补执行位（或换成不依赖执行位的实现） |
 | 打包侧根治               | 安装器不给 bundle 内 ELF 加执行位，目前靠运行时兜底                                  | 让安装器/打包器统一加执行位，需要厂商支持                         |
 | hdc target 发现          | `ZCODE_HDC_TARGET` 由 host 注入；缺失时 skill 回退 `param get persist.hdc.port`      | 仍失败时考虑 `/proc/net/tcp` 兜底（尚未做）                       |
+| `pnpm typecheck` 覆盖 tsup 的 host 入口 | `packages/desktop/tsconfig.host.json` 没有设 `noEmit`（与上游一致），`tsc -b` 把编译输出写进 `packages/desktop/out/host`，覆盖 tsup 产出的 host 入口 `index.js`；`out/` 的合法生产者只有 tsup | 评估给 `tsconfig.host.json` 加 `noEmit`（与 `tsconfig.main.json` 一致）是否可行；评估落地前，源码变更后跑过类型检查再用 `--skip-build` 打包或推设备，必须先重新完整构建（见 [impl-01](../impl/impl-01-构建与打包.md) 常见坑） |
+| `tsup.config.ts` 的 `ohosNodeSqliteRewritePlugin` 未注册 | 该插件在 `esbuildOptions` 钩子里追加进 `options.plugins`，而 esbuild 在逐个调用插件 setup 之前已对插件数组做快照，追加的插件不参与构建；连带 `packages/shared/src/ohosNodeSqliteShim.ts` 与 `packages/shared/package.json` 的 `./ohos-node-sqlite-shim` 导出不进入任何产物。真机包的改写实际由 `build-ohos.ts` 完成（[impl-03](../impl/impl-03-运行时与终端.md) §14） | 二选一：删除这套不生效的代码与注释；或改走 tsup 的 `esbuildPlugins` 配置项，并同步调整 `build-ohos.ts` 的命中判定 |
+| 鸿蒙打包链 `node:sqlite` 改写在 host / scheduler 失败时不中止 | `build-ohos.ts` 只对 `out/main` 的改写失败抛错；`host`、`scheduler`、`extension-host` 的任何失败只记一行 `rewrite skipped` 日志后继续打包，产物形态漂移时会打出启动即崩的包 | 把「本图无 `node:sqlite` 消费者」与「改写失败」分开：前者跳过，后者中止打包 |
+| 生产构建不清理 `out/scheduler` | `run-production-build.mjs` 的清理清单没有 `out/scheduler`；`tsc` 与开发构建留下的旧 chunk、`.d.ts` 长期留存，并随 `stageApp()` 进入安装包 | 评估把 `out/scheduler` 纳入清理清单 |
 
 ## 6 待验证的平台事实
 
@@ -62,5 +66,19 @@
 | 项                         | 现状                                                                | 怎么验                                                     |
 | -------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------- |
 | 用户环境里有没有 `python3` | 未知，HAP 不带托管 python                                           | 终端跑 `command -v python3` 和 `python3 -c "import docx"`  |
-| 「跟随系统」界面语言       | 依赖端口的 `getPreferredSystemLanguages`，是否实现未验              | 界面语言设成跟随系统，系统切英文后重启看                   |
+| 「跟随系统」界面语言       | 能力位 `getSystemLanguageTag` 随上游带入：main 读 `app.getPreferredSystemLanguages?.()[0] ?? app.getLocale()`，renderer 读 `?.() ?? navigator.language`；鸿蒙上的取值未验 | 界面语言设成跟随系统，系统切英文后重启看                   |
 | CUA 模型级真屏端到端       | 截图/输入/`:cua` 生命周期已用桥命令验证，模型级场景删虚拟屏后待复验 | 让真实 Agent 在真屏完成「打开浏览器 → 点击 → 截图 → stop」 |
+| Chrome 扩展桥四前提        | 扩展桥鸿蒙入口短路，四个前提都缺证据：MV3 扩展 + `chrome.debugger`、加载未打包扩展、扩展目录跨应用可读、loopback 握手（impl-11「不采用的方案」） | 真机浏览器加载未打包扩展 + `chrome.debugger`，逐一验证目录可读、loopback 握手与扩展 ID |
+| 受管 worktree 的 git 命令  | `git worktree list --porcelain -z` 等在鸿蒙的可用性未知             | 真机终端跑 `git --version`、`git worktree list --porcelain -z` |
+| 退出确认 `dialog.showMessageBoxSync` | 在鸿蒙是否安全未知（OHOS main 同步 `child_process` 有 SIGABRT 前科） | 真机触发退出确认，看 main 进程是否被信号终止               |
+| 「用 ZCode 打开文件」的两条入口 | `open-file` 按 Electron 文档是 macOS 专属事件，鸿蒙上是否触发未实测；启动参数与 `second-instance` 是否带文件路径未知，最坏情况是启动参数里的文件路径被当作附件加入输入框（impl-09 §1.1） | 真机用文件关联拉起应用、运行中二次启动带文件路径，看是否被路由为附件 |
+| SQLite URI 文件名          | 随包绑定 `sqlite3_open_v2` 不带 `SQLITE_OPEN_URI`，URI 文件名可用性未验证 | 真机用随包绑定打开 `file://…?mode=rw` URI（数据目录迁移适配的前置证据） |
+| chokidar 沙箱监听          | `chokidar@4` patch 修 watcher close 后的迟到 stat 报错；沙箱内监听行为未实测 | 真机触发文件监听，确认 watcher close 后无进程级 unhandled error |
+| 新增 e2e 用例的鸿蒙准入    | 上游新增 118 个 `packages/desktop/test/e2e/**` 用例                 | 按 `scripts/engineering-test-files.json` 的登记口径逐个定去留 |
+
+## 7 数据目录迁移（[impl-08](../impl/impl-08-开发包与数据根.md)）
+
+| 项                   | 现状                                                                                                                                                              | 下一步                                                                                                                                                     |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 数据目录迁移完整适配 | 鸿蒙上过渡性拒绝：`updateDataBaseDirForWindow` 在发起拷贝前抛错；迁移链用 `file://…?mode=rw`、`?immutable=1` 与 `{ readOnly: true }` 打开任务库，随包 SQLite 绑定的 `sqlite3_open_v2` 不带 `SQLITE_OPEN_URI`，URI 文件名可用性未验证 | 适配四件事：SQLite URI 打开方式；`MessageChannelMain` 问答；`dialog.showMessageBox({ signal })` 的取消；验证迁移用到的硬链接。SQLite URI 可用性是前置证据（见 §6） |
+| 开发包记忆目录隔离   | `getProjectMemoriesRoot()` 固定 `{homedir}/.zcode/cli/memories/projects`，agent 侧只读 `ZCODE_DATA_BASE_DIR`；开发包 `~/.zcode-dev` 的隔离范围不含记忆目录，dev 与正式包共用记忆 | agent 侧认 `ZCODE_DATA_ROOT_DIR`（或等价 seam），让记忆根跟随数据根                                                                                         |

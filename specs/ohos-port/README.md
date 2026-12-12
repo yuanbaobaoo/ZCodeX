@@ -1,6 +1,6 @@
 # ZCode HarmonyOS 移植（规格目录）
 
-把 ZCode 桌面端**源码级移植**到 HarmonyOS PC（aarch64，应用 `io.github.yuanbaobaoo.zcodex`）。上游基线 **v4.0.0**，运行时为华为 OHOS Electron v40.0.1（Chromium 144）；真机基准 HUAWEI MateBook Pro HAD-W32 / HarmonyOS 7.0.0.111 / API 26 / 3120×2080。
+把 ZCode 桌面端**源码级移植**到 HarmonyOS PC（aarch64，应用 `io.github.yuanbaobaoo.zcodex`）。上游基线 **v4.2.0**，运行时为华为 OHOS Electron v40.0.1（Chromium 144）；真机基准 HUAWEI MateBook Pro HAD-W32 / HarmonyOS 7.0.0.111 / API 26 / 3120×2080。
 
 > 包名以 `packages/desktop/ohos/AppScope/app.template.json5` 为准。
 > 桌面端功能跟随上游；`apps/zcode-cli` 仅作为 HAP 内置 Agent 运行时复用上游源码。
@@ -109,6 +109,7 @@ specs/ohos-port/
 | 文档                                                       | 内容                                                                         | 状态   |
 | ---------------------------------------------------------- | ---------------------------------------------------------------------------- | ------ |
 | [plan-01 待实施与路线图](./plan/plan-01-待实施与路线图.md) | 交付加固（签名预检/App Bundle 等）、CUA 与终端收尾、遗留工程问题、待验证事实 | 待实施 |
+| [plan-02 上游v4.2.0合并](./plan/plan-02-上游v4.2.0合并.md) | 上游 v4.2.0 合并预演结论、冲突处置清单、接缝核对与真机待验证项               | 待实施 |
 
 ### `defer/` — 已规划·推迟实现
 

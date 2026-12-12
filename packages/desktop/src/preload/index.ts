@@ -150,6 +150,8 @@ let latestReadyUpdateVersion: string | null = null;
 let latestUpdateState: UpdateStatePayload | null = null;
 let latestPostUpdateReleaseNotes: PostUpdateReleaseNotesPayload | null = null;
 const pendingOpenWorkspacePaths: string[] = [];
+const openAttachmentPathsCallbacks = new Set<(paths: string[]) => void>();
+const pendingOpenAttachmentPaths: string[][] = [];
 const shareImportCallbacks = new Set<(payload: { shareCode: string }) => void>();
 const pendingShareImports: { shareCode: string }[] = [];
 // 碰一碰投送等平台外部文件：与 ShareImport 同款冷启动回放（UI 订阅建立前先接住）。
@@ -241,6 +243,15 @@ ipcRenderer.on(PlatformChannels.OpenWorkspacePath, (_event: unknown, path: strin
   for (const callback of openWorkspacePathCallbacks) {
     callback(path);
   }
+});
+
+ipcRenderer.on(PlatformChannels.OpenAttachmentPaths, (_event: unknown, paths: string[]) => {
+  if (openAttachmentPathsCallbacks.size === 0) {
+    // 只有聚焦会话的输入框订阅；冷启动或切换会话的空档里先接住，等输入框订阅后回放。
+    pendingOpenAttachmentPaths.push(paths);
+    return;
+  }
+  for (const callback of openAttachmentPathsCallbacks) callback(paths);
 });
 
 ipcRenderer.on(PlatformChannels.ShareImport, (_event: unknown, payload: { shareCode: string }) => {
@@ -388,6 +399,8 @@ contextBridge.exposeInMainWorld("zcode", {
   /** 打开系统目录选择框，返回选中路径或 null */
   selectDirectory: (): Promise<string | null> =>
     ipcRenderer.invoke(PlatformChannels.SelectDirectory),
+  updateDataBaseDir: (dataBaseDir: string | undefined): Promise<void> =>
+    ipcRenderer.invoke(PlatformChannels.UpdateDataBaseDir, dataBaseDir),
   /** 打开系统多目录选择框；取消时返回空数组 */
   selectDirectories: (): Promise<string[]> =>
     ipcRenderer.invoke(PlatformChannels.SelectDirectories),
@@ -717,6 +730,15 @@ contextBridge.exposeInMainWorld("zcode", {
     }
     return () => openWorkspacePathCallbacks.delete(callback);
   },
+  /** 注册系统「用 ZCode 打开」文件的回调，返回 disposer */
+  onOpenAttachmentPaths: (callback: (paths: string[]) => void): (() => void) => {
+    openAttachmentPathsCallbacks.add(callback);
+    while (pendingOpenAttachmentPaths.length > 0) {
+      const paths = pendingOpenAttachmentPaths.shift();
+      if (paths) callback(paths);
+    }
+    return () => openAttachmentPathsCallbacks.delete(callback);
+  },
   onOpenFeedbackDialog: (callback: () => void): (() => void) => {
     const handler = () => callback();
     ipcRenderer.on(PlatformChannels.OpenFeedbackDialog, handler);
@@ -965,6 +987,8 @@ contextBridge.exposeInMainWorld("zcode", {
   // CDP-on-guest pivot：`<webview>` guest dom-ready 后上报 webContentsId 给 main attach。
   browserViewLoadUrl: (payload: { webContentsId: number; url: string }): Promise<void> =>
     ipcRenderer.invoke(PlatformChannels.BrowserViewLoadUrl, payload),
+  resolveBrowserPreviewSource: (url: string): Promise<string | null> =>
+    ipcRenderer.invoke(PlatformChannels.BrowserPreviewSourceUrl, url),
   browserViewAttachGuest: (payload: {
     key: string;
     webContentsId: number;
@@ -1001,6 +1025,39 @@ contextBridge.exposeInMainWorld("zcode", {
   /** 清理内置浏览器缓存或全部站点数据。 */
   clearEmbeddedBrowserData: (mode: "cache" | "all") =>
     ipcRenderer.invoke(PlatformChannels.ClearEmbeddedBrowserData, mode),
+  // 鸿蒙不暴露扩展桥能力位：main 入口整体短路（见 main/index.ts），设置页靠键不存在隐藏整行。
+  ...(!isOhosRuntime()
+    ? {
+        /** 读取 Chrome 扩展连接器状态。 */
+        getChromeExtensionBridgeStatus: (): Promise<
+          import("@zcode/shared").ChromeExtensionBridgeStatus
+        > => ipcRenderer.invoke(PlatformChannels.GetChromeExtensionBridgeStatus),
+        /** Chrome 扩展连接或断开时回调最新状态，返回 disposer。 */
+        onChromeExtensionBridgeStatusChanged: (
+          callback: (status: import("@zcode/shared").ChromeExtensionBridgeStatus) => void,
+        ): (() => void) => {
+          const handler = (
+            _event: unknown,
+            status: import("@zcode/shared").ChromeExtensionBridgeStatus,
+          ) => callback(status);
+          ipcRenderer.on(PlatformChannels.ChromeExtensionBridgeStatusChanged, handler);
+          return () =>
+            ipcRenderer.removeListener(
+              PlatformChannels.ChromeExtensionBridgeStatusChanged,
+              handler,
+            );
+        },
+        /** 同步并打开 Chrome 扩展目录，供用户在 Chrome 中加载。 */
+        openChromeExtensionDirectory: (): Promise<
+          import("@zcode/shared").ChromeExtensionDirectoryOpenResult
+        > => ipcRenderer.invoke(PlatformChannels.OpenChromeExtensionDirectory),
+        /** 打开所选浏览器的扩展页；macOS 直接打开，其他平台复制地址。 */
+        openBrowserExtensionsPage: (
+          browser: import("@zcode/shared").BrowserUseExtensionBrowser,
+        ): Promise<import("@zcode/shared").BrowserExtensionsPageOpenResult> =>
+          ipcRenderer.invoke(PlatformChannels.OpenBrowserExtensionsPage, browser),
+      }
+    : {}),
   /** 读取开发态 stdio tap proxy 开关状态 */
   getZCodeStdioTapDevState: (): Promise<ZCodeStdioTapDevState> =>
     ipcRenderer.invoke(PlatformChannels.GetZCodeStdioTapDevState),
@@ -1106,6 +1163,9 @@ contextBridge.exposeInMainWorld("zcode", {
     ipcRenderer.invoke(PlatformChannels.SetReplyLanguage, language),
   /** 读取宿主系统语言 */
   getSystemLocale: (): Promise<Locale> => ipcRenderer.invoke(PlatformChannels.GetSystemLocale),
+  /** 读取操作系统首选语言的原始标签 */
+  getSystemLanguageTag: (): Promise<string | null> =>
+    ipcRenderer.invoke(PlatformChannels.GetSystemLanguageTag),
   /** 同步标题栏亮暗色 */
   setTitleBarTheme: (theme: DesktopTitleBarTheme) =>
     ipcRenderer.invoke(PlatformChannels.SetTitleBarTheme, theme),
