@@ -70,7 +70,7 @@
 | io_uring        | libuv 默认打开                                                | 构建期给 `libelectron.so` 打二进制补丁关掉                                                                      | 换 Electron 端口要重新锚定（impl-03）                                                                                  |
 | JIT 内存        | 沙箱允许 RWX                                                  | 靠 sqlite 原生绑定初始化时的 `prctl(jit)` 解锁                                                                  | 解锁动作寄生在原生绑定里（impl-03）                                                                                    |
 | 电脑控制        | macOS Helper 进程加 broker socket                             | ArkTS HAR 跑在独立 `:cua` 进程（按需拉起），文件桥通信；真屏截图/注入（系统光标）                               | 不提供自定义 Agent 指针 overlay，也不声明 `SYSTEM_FLOAT_WINDOW`；权限按"辅助操作 + 截屏"两项聚合（impl-06） |
-| 设备通道        | 官方 `hdc` server                                             | 随包的 `hdc-direct` CLI 直连 hdcd                                                                               | 自成仓库，单独发版（impl-07）                                                                                          |
+| 设备通道        | 官方 `hdc` server                                             | 随包 `hdc-direct` 直连 hdcd；桥目录 `hdc` 转发到它                                                              | 自成仓库，单独发版（impl-07）                                                                                          |
 | 更新检查        | electron-updater 下完自己装                                   | 查 GitHub Release（API → atom → 代理三级降级），再开浏览器下载——只有外部下载形态；上游的安装器验签界面随上游带入，但鸿蒙不进入「已下载」相位 | 不能自动装；请求必须直连（impl-02）                                                                                    |
 | 任务库启动检查 ▲ | storage worker 开库前读 WAL 证据、校验数据目录迁移回执、按需做完整性检查，再把启动证据传给 `prepareTasksIndexStorage` | host 进程内直接 `prepareTasksIndexStorage`（`prepareHostStorageInProcess`），不启动 Worker、不带启动证据 | 鸿蒙启动时不做任务库完整性检查、不校验迁移回执；收口见 plan-01（impl-03）                                              |
 | 目录与全盘授权  | macOS 的 TCC 授权框                                           | ArkTS 轮询 `checkAccessToken` 写桥文件，再推回 renderer                                                         | 先落沙箱保证能启动、授权后迁回；按需引导（impl-04）                                                                    |
@@ -124,7 +124,7 @@
 | 模拟器检测与软件渲染降级 | 识别模拟器、切软件合成（v40）/ ANGLE + SwiftShader，设置页留三态兜底 | 模拟器的 GPU 直通撑不住 Chromium EGL，会直接黑屏                           | impl-05 |
 | 开发包独立身份           | dev 包名、桌面名、窗口标题带后缀，独立调试签名，和正式包同机共存     | 同一台机器既要装正式包，又要装自己构建的包                                 | impl-08 |
 | 开发包独立数据根         | dev 包写 `~/.zcode-dev`，凭据与资产库条目互不作废；隔离范围不含记忆目录（dev 与正式包共用同一处记忆） | 资产库按 uid 隔离，共用数据根会互相清登录态                                | impl-08 |
-| 设备通道                 | 随包的 `hdc-direct` CLI 加内置 skill，agent 能自己连设备、跑 shell   | 官方 hdc server 在应用沙箱里起不来                                         | impl-07 |
+| 设备通道                 | 随包的 `hdc-direct` 加桥目录 `hdc` 转发，配内置 skill，agent 能自己连设备、跑 shell | 官方 hdc server 在应用沙箱里起不来                                         | impl-07 |
 
 ### Agent 与开发者向
 

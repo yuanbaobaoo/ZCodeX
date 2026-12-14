@@ -1,14 +1,15 @@
 ---
 name: ohos-dev
-description: "在鸿蒙 PC 上创建、构建、签名、安装、调试鸿蒙应用（ArkTS/HAP），或了解其开发方式与环境时使用：发现 OHOS SDK，用 devecocli 或 hvigorw 构建，用应用自带的 hdc-direct 驱动设备，读 hilog，避开沙箱坑。"
+description: "在鸿蒙 PC 上创建、构建、签名、安装、调试鸿蒙应用（ArkTS/HAP），或了解其开发方式与环境时使用：发现 OHOS SDK，用 devecocli 或 hvigorw 构建，用应用自带的 hdc / hdc-direct 驱动设备，读 hilog，避开沙箱坑。"
 when_to_use: "用户要做鸿蒙应用开发，或询问开发方式、工具链与环境时使用；与开发无关的系统环境查看、设备信息、日常桌面操作不要用本技能，直接用 Bash 采集或交给 Computer Use。"
 ---
 
 # 在本机开发鸿蒙应用
 
-你运行在鸿蒙 PC 上的 ZCode 应用里。硬性依赖只有 `node` 与应用自带的 `hdc-direct`；
-OHOS SDK、`devecocli`、`hvigorw`、`python` 都可以由用户以任意方式提供（命令行工具、
-DevEco Studio、brew、npm、手工解包）。**要做的是发现它们，而不是假定某一种安装布局。**
+你运行在鸿蒙 PC 上的 ZCode 应用里。硬性依赖只有 `node` 与应用自带的设备客户端（`hdc` /
+`hdc-direct`，两者等价）；OHOS SDK、`devecocli`、`hvigorw`、`python` 都可以由用户以任意
+方式提供（命令行工具、DevEco Studio、brew、npm、手工解包）。**要做的是发现它们，而不是
+假定某一种安装布局。**
 
 > **边界**：本技能服务鸿蒙应用开发——既包括实际创建、构建、签名、安装、调试，也包括用户询问开发方式、
 > 工具链和环境。与开发无关的普通系统巡检（只想看系统版本、设备信息或做桌面操作）不要走下面的环境门禁
@@ -21,16 +22,19 @@ DevEco Studio、brew、npm、手工解包）。**要做的是发现它们，而�
 
 ```sh
 command -v node || echo 缺少:node
-command -v hdc-direct || command -v hdc || echo 缺少:设备客户端
+command -v hdc || echo 缺少:设备客户端
 command -v devecocli || echo 可选缺失:devecocli
+command -v devecocli >/dev/null && devecocli auth status 2>&1 | head -5   # 可选：签名材料是否可用
 ```
 
-- `node` 必须有：应用自带的设备客户端就是一个 Node 程序。
-- 设备客户端必须有：优先用应用自带的 `hdc-direct`；如果用户自己有 `hdc`（任何来源），
-  那是用户的，应用不会覆盖它。
+- `node` 必须有：设备客户端就是一个 Node 程序。
+- 设备客户端必须有：应用里的 `hdc` 与 `hdc-direct` 等价，都指向随包客户端；报缺失说明桥目录
+  没生成，如实报告，不要到别的路径找替代品。
 - `devecocli` 是**可选项**：用户的包源里有时，可以用 node/npm 安装（安装前先问用户）；
   没有就改用 `hvigorw` 构建。
-- `node` 和两种设备客户端都没有时：**停下**，说清缺什么、怎么补，然后问用户；
+- **签名材料先看**：`devecocli auth status` 不是已登录态时，签名会退回 OpenHarmony 默认证书、
+  真机拒装。这一步早点问用户要材料，比构建完再返工便宜得多。
+- `node` 和设备客户端都没有时：**停下**，说清缺什么、怎么补，然后问用户；
   不要开始写工程代码，不要猜 CLT 绝对路径，也不要把 token 花在跑不起来的构建上。
 
 ## 1. 查找 OHOS SDK（三级降级，命中即停）
@@ -59,6 +63,10 @@ find_sdk_from_tool() {
   for tool in hdc hvigorw ohpm; do
     p="$(command -v "$tool" 2>/dev/null)" || continue
     rp="$(readlink -f "$p" 2>/dev/null || printf '%s' "$p")"
+    # 桥目录里的是应用生成的镜像（.zcode/bridge），不是用户的 SDK，跳过
+    case "$rp" in
+      */.zcode/bridge/*) continue ;;
+    esac
     case "$rp" in
       */sdk/default/openharmony/*) printf '%s\n' "${rp%%/sdk/default/openharmony/*}"; return 0 ;;
     esac
@@ -78,37 +86,42 @@ find_sdk_from_tool() {
 开始查之前，先看环境里已有的提示：`DEVECO_CLI_CLT_PATH`、`COMMAND_LINE_TOOL_PATH`、
 `DEVECO_SDK_HOME`——它们可能已经指向 SDK 根。
 
-## 2. `hdc-direct`（应用提供）与 `hdc`（用户自有）
+## 2. 设备客户端：`hdc` 与 `hdc-direct` 等价
 
-- **`hdc-direct` 是应用自带的命令**：`~/.zcode/bridge/bin/hdc-direct`。它是纯 Node 客户端，
-  直接按 hdc 线协议连设备端 `hdcd` 的 TCP 端口（`$ZCODE_HDC_TARGET`），**不需要本地
-  hdc server，也不需要 CLT**。
-- **`hdc` 是用户自己的二进制**：应用不覆盖、不改写。用户用 HiShell PATH、`.zshrc`、
-  命令行工具、brew、npm 提供都行；只要它能用，就照常属于用户。
-- 当前沙箱里官方 `hdc` 是 client/server 架构，起不了本地 server；所以设备操作**优先用
-  `hdc-direct`**。只有用户确认 `hdc` 可用时（在宿主上，或平台开放 hdc server 之后）才用它。
-- 两者命令形状一致，目标要显式传：
+- **两者都由应用提供**：`~/.zcode/bridge/bin/hdc-direct` 是纯 Node 客户端，直接按 hdc 线协议
+  连设备端 `hdcd` 的 TCP 端口（`$ZCODE_HDC_TARGET`），**不需要本地 hdc server，也不需要
+  CLT**；同目录的 `hdc` 是转发器，`exec` 到 `hdc-direct`。
+- **Agent Bash、应用内终端与脚本里两者可以混用**：agent Bash 的 shell-init 快照在用户 rc 之后
+  重新 `export PATH`，宿主 PATH 已前置桥目录；应用内终端由 ZDOTDIR 垫片在用户 rc 之后把桥目录
+  前置，裸 `hdc` / `hdc-direct` 同样落到随包客户端。桥目录没生成时如实报告，不要找别的路径
+  替代。目标要显式传：
 
   ```sh
-  hdc-direct -t "$ZCODE_HDC_TARGET" shell id
+  hdc -t "$ZCODE_HDC_TARGET" shell id
+  hdc-direct -t "$ZCODE_HDC_TARGET" shell id      # 同一条命令，两种写法都行
   ```
 
-  环境变量缺失时用：`hdc-direct tconn 127.0.0.1:$(param get persist.hdc.port)`。
+  环境变量缺失时用：`hdc tconn 127.0.0.1:$(param get persist.hdc.port)`。
 
-- `hdc-direct` 支持：`list targets`、`shell "<命令>"`、`file send|recv`、
-  `install [-r] <hap> [--launch <bundle> <ability>]`、`root`、`tconn`。
+- 支持：`list targets`、`shell "<命令>"`、`file send|recv`、
+  `install <hap> [--launch <bundle> <ability>]`、`root`、`tconn`。`install` 不接受 `-r`
+  （内部固定 `bm install -p <remote> -r -d`，重复装机本来就保留数据）。
 - 首次运行会在 `~/.zcode/bridge/hdc/hdckey(.pub)` 生成密钥（`HDC_KEY_DIR`），设备弹一次「允许调试」——
   让用户点允许。密钥丢了或重装会再弹一次。
-- `bm` / `aa` 是设备侧命令，统一这样走：
-  `hdc-direct -t "$ZCODE_HDC_TARGET" shell "bm …"`。
+- `bm` / `aa` 是设备侧命令，统一这样走：`hdc -t "$ZCODE_HDC_TARGET" shell "bm …"`。
+- 应用外的用户 shell 不在应用 PATH 上，那里用的是用户自己安装的 `hdc`；两边的结论不要混着讲。
 
-### 关于 `devecocli` 的设备命令
+### 关于 `devecocli`
 
-应用在桥目录提供了一个 `devecocli` 分发启动器：`devecocli device|log|ui …` 会自动把
-`DEVECO_CLI_CLT_PATH` 指向应用生成的兼容 CLT 根（其 `hdc` 转发到随包 `hdc-direct`），
-所以这些纯设备命令不需要官方 hdc server；`build/create/signature/auth` 等其它子命令
-保持用户原环境不变（构建仍用用户自己的 SDK/CLT）。`command -v devecocli` 失败时启动器
-报 127，此时用 node/npm 安装，或直接用 `hvigorw` 构建。
+应用在桥目录提供了一个 `devecocli` 启动器：它对**所有**子命令都把 `COMMAND_LINE_TOOL_PATH`
+与 `DEVECO_CLI_CLT_PATH` 指向应用生成的镜像 CLT 根——镜像跟随真实 CLT，除 `toolchains/hdc`
+转发到随包 `hdc-direct` 外，`node`/`ohpm`/`hvigor` 的被校验入口是镜像内的真实文件，其余
+条目链接用户真实的 CLT。所以 `device`/`log`/`ui` 能列到设备，
+`build`/`create`/`signature`/`auth` 仍在真实 CLT 的目录树上工作。镜像根必须与真实 CLT
+同步：真实 CLT 升级后重启应用重建，否则 devecocli 报
+`Unsafe toolchain path: node resolves outside the toolchain root`。`command -v devecocli`
+失败时启动器报 127，此时用 node/npm 安装（先问用户），或直接用 `hvigorw` 构建。某个子命令
+在镜像根下出问题时，用 `ZCODE_OHOS_DEVECOCLI_REAL_CLT=1 devecocli …` 回到用户原环境排障。
 
 ## 3. 创建 → 构建 → 签名 → 安装 → 调试
 
@@ -132,24 +145,44 @@ find_sdk_from_tool() {
    ```
 
    遇到 "permission denied" 就 `chmod +x` 一次（CLT 里有二进制默认没可执行位）。
-3. **签名是唯一真正的门槛**：鸿蒙真机只安装华为调试材料签的 HAP。应用内
-   `devecocli auth status` 常常是 `Not logged in`，此时签名会退回 OpenHarmony 默认证书，
-   `hdc-direct install` 会被设备拒绝。遇到这种情况：把 `install` 的原始报错告诉用户，
-   请他提供 DevEco 签名材料或已登录的 `devecocli`；**不要循环重试**。
+3. **签名是唯一真正的门槛**：鸿蒙真机只安装华为调试材料签的 HAP。
+
+   - 先看 `devecocli auth status`：不是已登录态时签名会退回 OpenHarmony 默认证书，
+     `hdc install` 会被设备拒绝。**这时就停下问用户**要华为签名材料或已登录的
+     `devecocli`，不要先构建，也不要循环重试。
+   - 本机 `~/.ohos/config` 里的现成材料通常**不能**复用：即使 Profile 覆盖了本机 UDID，
+     p12 密码也是 devecocli 随机生成并锁在加密材料库里的，拿不到明文密码就判死本地复用。
+     不要去解析 p7b、翻材料库、反查 `cli.js`——这些是确定性失败。
+   - 需要生成材料时用 `devecocli signature generate`（dev 组加 `--product dev`）。正常情况下
+     它自己就能看到设备；仍报 `No devices available.` 时补 `--udid <本机 UDID>`。UDID 是设备
+     序列号（形如 `59C0225513001654`），不是 `127.0.0.1:<port>` 那个 target；拿不到就问用户，
+     不要猜。
 4. **安装 + 启动**：
 
    ```sh
-   hdc-direct -t "$ZCODE_HDC_TARGET" install -r <hap> --launch <bundle> EntryAbility
-   hdc-direct -t "$ZCODE_HDC_TARGET" shell "bm dump -n <bundle>"
-   hdc-direct -t "$ZCODE_HDC_TARGET" shell "aa start -a EntryAbility -b <bundle>"
-   hdc-direct -t "$ZCODE_HDC_TARGET" shell "aa force-stop <bundle>"
+   hdc -t "$ZCODE_HDC_TARGET" install <hap> --launch <bundle> EntryAbility
+   hdc -t "$ZCODE_HDC_TARGET" shell "bm dump -n <bundle>"
+   hdc -t "$ZCODE_HDC_TARGET" shell "aa start -a EntryAbility -b <bundle>"
+   hdc -t "$ZCODE_HDC_TARGET" shell "aa force-stop <bundle>"
    ```
-5. **日志**：`hdc-direct -t "$ZCODE_HDC_TARGET" shell "hilog -x | grep <bundle>"`；
+
+5. **日志**：`hdc -t "$ZCODE_HDC_TARGET" shell "hilog -x | grep <bundle>"`；
    看冷启动日志前先 `aa force-stop`（onCreate 只在冷启动打印）。
 6. **UI 调试（仅限本工作区构建的应用）**：
-   `uitest dumpLayout -p /data/local/tmp/layout.json` 后 `file recv` 取回；
-   `snapshot_display` 取像素截图（3120×2080，换算成你的点击坐标）。
-   驱动无关应用或系统 UI 不是你的职责，交给 Computer Use。
+
+   ```sh
+   # 布局树：设备侧落盘，再 recv 回本机
+   hdc -t "$ZCODE_HDC_TARGET" shell "uitest dumpLayout -p /data/local/tmp/layout.json"
+   hdc -t "$ZCODE_HDC_TARGET" file recv /data/local/tmp/layout.json "$TMPDIR/layout.json"
+
+   # 像素截图（3120×2080，换算成点击坐标）
+   hdc -t "$ZCODE_HDC_TARGET" shell "snapshot_display -i 0 -f /data/local/tmp/shot.jpeg"
+   hdc -t "$ZCODE_HDC_TARGET" file recv /data/local/tmp/shot.jpeg "$TMPDIR/shot.jpeg"
+   ```
+
+   两侧的 `/data/local/tmp` 不是同一个目录：`shell` 里写的是设备侧路径，你 Bash 里的同名目录是
+   应用私有视图，文件必须先 `file recv` 回来才读得到。驱动无关应用或系统 UI 不是你的职责，
+   交给 Computer Use。
 
 ## 4. 环境事实（先读）
 
@@ -174,6 +207,8 @@ find_sdk_from_tool() {
 - 你 shell 里的 `/data/local/tmp` 是应用私有视图，不是设备全局目录。
 - 临时文件用 `$TMPDIR`（host/终端为 `~/.zcode/tmp`），不要硬编码 `/tmp`：`/tmp` 是设备真实
   userdata 目录，应用凭 `expert` 组可写，但会跨进程共享、不随应用清理。
+- 截图、layout dump 这类运行产物一律写 `$TMPDIR` 或工程外：工程目录只放源码与构建产物，
+  不要把临时文件留在用户的工程里。
 - 随包的 `rg`/`find`/`ugrep` 没有可执行位：用 `/bin/grep` 和 `/usr/bin/find`。
 - 有的工具链 `node` 没可执行位：首次构建前 `chmod +x` 一次。
 
@@ -182,9 +217,14 @@ find_sdk_from_tool() {
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
 | `缺少:node` / `缺少:设备客户端` | 工具链不可用 | 停下，告诉用户；不要写代码 |
-| `hdc-direct: not found`（127） | 桥目录启动器或随包资产缺失 | 检查 `~/.zcode/bridge/bin/hdc-direct`；报告 |
-| `hdc-direct list targets` 为空 | 没传目标 / hdcd 没监听 | `echo $ZCODE_HDC_TARGET`；带 `-t` 重试 |
-| 首次 `hdc-direct` 弹「允许调试」 | 新密钥待授权 | 让用户点允许；密钥在 `~/.zcode/bridge/hdc/hdckey` |
+| `hdc: not found`（127） | 桥目录启动器或随包资产缺失 | 检查 `~/.zcode/bridge/bin/hdc`；报告 |
+| `hdc-direct: bundled runtime missing` | 打包没带随包客户端 | 报告；不要改用其它 hdc 二进制 |
+| `hdc list targets` 为空 | 没传目标 / hdcd 没监听 | `echo $ZCODE_HDC_TARGET`；带 `-t` 重试 |
+| `devecocli device list` 报 `No active devices.` | 没用桥目录启动器（绝对路径调了真 devecocli） | `command -v devecocli` 确认命中 `~/.zcode/bridge/bin` |
+| `COMMAND_LINE_TOOL_PATH is invalid: … missing required: node, ohpm, hvigor.` | CLT 变量指向了非 CLT 根 | 清掉该变量走启动器；或让 `DEVECO_CLI_CLT_PATH` 指向真实 CLT |
+| `Unsafe toolchain path: node resolves outside the toolchain root` | 镜像根与当前真实 CLT 不匹配（真实 CLT 升级后未重建）或镜像未生成 | 重启应用重建镜像；排障用 `ZCODE_OHOS_DEVECOCLI_REAL_CLT=1` |
+| `devecocli log --from <窗口>` 无输出 | 相对时间窗行为，与 hdc 转发无关 | 用 `devecocli log --tail N` 复核 |
+| 首次 `hdc` 弹「允许调试」 | 新密钥待授权 | 让用户点允许；密钥在 `~/.zcode/bridge/hdc/hdckey` |
 | `[Fail]` 连接超时 | 端口漂移 / 无线调试关闭 | 重读 `persist.hdc.port`；`tconn` 重连 |
 | `install` 报证书错误 | HAP 是 OpenHarmony 默认证书签的 | 向用户要华为签名材料；不要循环 |
 | `devecocli` 不存在 | 可选项缺失 | 用 node/npm 安装（先问用户），或改用 hvigorw |

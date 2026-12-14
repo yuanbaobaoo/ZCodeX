@@ -99,7 +99,7 @@ specs/ohos-port/
 | [impl-04 权限、文件与凭据](./impl/impl-04-权限文件与凭据.md)           | 权限矩阵与授权 API、全盘/Desktop 目录授权、凭据安全存储          | 平台事实+已实现 |
 | [impl-05 显示、主题与性能](./impl/impl-05-显示主题与性能.md)           | 模拟器渲染降级、系统栏深浅跟随、真机渲染基线                     | 已实现+清单     |
 | [impl-06 本机电脑控制](./impl/impl-06-本机电脑控制.md)                 | 真屏 CUA、独立 Helper、工具面规则、链路排查                      | 已实现          |
-| [impl-07 设备通道与调试](./impl/impl-07-设备通道与调试.md)             | 随包 hdc-direct、host 注入、devecocli 拦截、内置 skill、设备排查 | 已实现          |
+| [impl-07 设备通道与调试](./impl/impl-07-设备通道与调试.md)             | 随包 hdc-direct、hdc 统一转发、devecocli 镜像 CLT、内置 skill、设备排查 | 已实现          |
 | [impl-08 开发包与数据根](./impl/impl-08-开发包与数据根.md)             | dev 包身份（包名/label/签名）与独立数据根 `~/.zcode-dev`         | 已实现          |
 | [impl-09 投送与语音输入](./impl/impl-09-投送与语音输入.md)             | 华为分享投送、Composer 语音输入                                  | 已实现          |
 | [impl-11 平台适配治理与不变量](./impl/impl-11-平台适配治理与不变量.md) | 单控制通道、15 条不变量、禁止恢复清单、不采用的方案              | 治理            |

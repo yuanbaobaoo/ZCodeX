@@ -238,7 +238,7 @@ hdc shell "hilog -G 16M" && hdc shell "hilog -x -T Electron" # 应用日志（ma
 | 平台事实：权限 / V8 ABI / 沙箱约束 / 文件授权 / 凭据（改适配层前必读） | [impl-04 权限、文件与凭据](specs/ohos-port/impl/impl-04-权限文件与凭据.md)           |
 | 模拟器渲染降级、系统栏主题、真机性能基线                               | [impl-05 显示、主题与性能](specs/ohos-port/impl/impl-05-显示主题与性能.md)           |
 | 电脑控制：真屏 CUA、工具面与链路排查                                   | [impl-06 本机电脑控制](specs/ohos-port/impl/impl-06-本机电脑控制.md)                 |
-| 设备通道：随包 hdc-direct、devecocli 拦截、内置 skill                  | [impl-07 设备通道与调试](specs/ohos-port/impl/impl-07-设备通道与调试.md)             |
+| 设备通道：随包 hdc-direct、devecocli 镜像 CLT、内置 skill              | [impl-07 设备通道与调试](specs/ohos-port/impl/impl-07-设备通道与调试.md)             |
 | 开发包身份与独立数据根                                                 | [impl-08 开发包与数据根](specs/ohos-port/impl/impl-08-开发包与数据根.md)             |
 | 投送与语音输入                                                         | [impl-09 投送与语音输入](specs/ohos-port/impl/impl-09-投送与语音输入.md)             |
 | 治理：单控制通道、15 条不变量、禁止恢复清单                            | [impl-11 平台适配治理与不变量](specs/ohos-port/impl/impl-11-平台适配治理与不变量.md) |
