@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { setGlobalProxyFromEnv } from "node:http";
+import * as http from "node:http";
 import { sep } from "node:path";
 import { format } from "node:util";
 import { ExtensionError, type ExtensionHostToMainMessage } from "@zcode/shared/extension-host";
@@ -50,8 +50,13 @@ export function enableEnvironmentProxy(): void {
     hostLog("info", "environment proxy: not configured");
     return;
   }
+  // OHOS 内嵌 Node 20.18 没有这个导出，静态具名导入会让进程在 ESM 链接期就退出 (spec 03)。
+  if (typeof http.setGlobalProxyFromEnv !== "function") {
+    hostLog("warn", "environment proxy: not enabled (runtime unsupported)");
+    return;
+  }
   try {
-    setGlobalProxyFromEnv(env);
+    http.setGlobalProxyFromEnv(env);
     hostLog(
       "info",
       `environment proxy: enabled noProxy=${env.no_proxy || env.NO_PROXY ? "set" : "unset"}`,

@@ -220,6 +220,11 @@ host 引导 ── 有快照：PATH 整体替换 + 用户键覆盖；无快照�
 
 - `fs/promises.glob`：Node 20 在 ESM 链接期就会因为命名导入不存在而崩。`sshConfigAlias.ts`
   运行时检测 `iterateGlobMatches()`，`fsPromises.glob` 缺失时回退字面量匹配。
+- `http.setGlobalProxyFromEnv`：OHOS Electron 内嵌 Node 20.18 没有这个 API（Node 24.14+ / 25.4+
+  才有），静态具名导入同样在 ESM 链接期崩。扩展宿主入口 `extension-host/runtime.ts` 用命名空间
+  导入加运行时能力检测，缺失时记一条 warn，扩展请求直连——环境代理对扩展宿主不生效。扩展宿主
+  子进程的 env 走 `main/extensionHostSupervisor.ts` 的白名单（不含 `ZCODE_OHOS_RUNTIME`），
+  平台身份由 `process.platform` 兜底（`packages/shared/src/runtimeEnv.ts` 的 `isOhosRuntime`）。
 - 出站平台标识：服务端不认 `openharmony` 这个 key，平台分支统一收口到 `isOhosRuntime()`，
   对外用 `mapOutboundPlatformKey()` 按 linux 上报。
 - 进程名：`process.title` 赋值会 SIGSEGV，`app.isPackaged` 恒 false，前者收口到
