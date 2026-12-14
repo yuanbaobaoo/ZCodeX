@@ -60,7 +60,7 @@ export function AboutDialog({
         <div className="flex flex-col gap-5 p-6">
           <ZCodeAboutLogo className="size-[52px] drop-shadow-md" />
           <div>
-            <div className="text-sm font-semibold text-foreground">ZCodeX Desktop App</div>
+            <div className="text-sm font-semibold text-foreground">ZCodeX</div>
             <div className="mt-1 text-xs text-foreground-subtle">
               {intl.formatMessage({ id: "about.versionLabel" })} {ZCODE_VERSION}
             </div>

@@ -59,7 +59,7 @@ interface AboutSnapshotOptions {
   };
 }
 
-const ABOUT_APPLICATION_NAME = "ZCodeX Desktop App";
+const ABOUT_APPLICATION_NAME = "ZCodeX";
 // 内容本体高度是 280，宽度与卡片同值（ABOUT_DIALOG_WIDTH）；原生窗口如果同高会让内容贴满透明窗口边界。
 // 这里给 BrowserWindow 额外留出背景呼吸空间，避免正式 About 看起来比 demo 更局促。
 const ABOUT_WINDOW_HEIGHT = 312;
