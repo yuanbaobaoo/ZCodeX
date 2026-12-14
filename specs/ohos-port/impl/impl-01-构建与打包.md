@@ -308,11 +308,12 @@ CI 配置在 `.github/workflows/ohos-hap.yml`，要点：
 
 ### 应用图标
 
-鸿蒙启动器图标 `AppScope/resources/base/media/app_icon.png` 为 1024×1024 RGBA PNG，矢量源是
-`packages/desktop/build/zcodex-app-icon-ohos.svg`：在产品 logo 源基础上把标志以画布中心为基准放大
-1.25 倍，底板圆角矩形与纵向渐变保持不变。`startIcon.png` 是它的同字节副本。启动窗口图
-`startWindowTransparent.png` 为 256×256 全透明 PNG。OHOS 打包时把该启动器图标复制为应用运行时资源
-图标 `resfile/resources/icon.png`。
+鸿蒙启动器图标 `AppScope/resources/base/media/app_icon.png` 为 1024×1024、8 位 RGBA PNG，矢量源是
+`packages/desktop/build/zcodex-app-icon-ohos.svg`：底板是 `rx=144` 的圆角矩形，填充 `#161819 → #020202`
+的纵向渐变，圆角外全透明；图标符号的几何与产品 logo 源 `packages/ui/src/assets/zcodex-logo.svg` 一致，
+占画布宽约 69%、高约 59%。`startIcon.png` 是它的同字节副本。启动窗口图 `startWindowTransparent.png`
+为 256×256 全透明 PNG。OHOS 打包时把该启动器图标复制为应用运行时资源图标
+`resfile/resources/icon.png`。
 
 ## 常用命令
 
