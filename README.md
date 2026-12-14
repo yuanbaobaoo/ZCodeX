@@ -2,14 +2,14 @@
 
 <img src="public/logo/icons/1024x1024.png" alt="ZCodeX" width="120" />
 
-# ZCodeX: ZCode for HarmonyOS
+# ZCodeX - ZCode for HarmonyOS
 
 [![OHOS HAP CI](https://github.com/yuanbaobaoo/ZCodeX/actions/workflows/ohos-hap.yml/badge.svg)](https://github.com/yuanbaobaoo/ZCodeX/actions/workflows/ohos-hap.yml)
 [![Release](https://img.shields.io/github/v/release/yuanbaobaoo/ZCodeX?style=flat-square)](https://github.com/yuanbaobaoo/ZCodeX/releases)
 [![Platform](https://img.shields.io/badge/platform-HarmonyOS%20PC%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square)](#环境准备)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square)](LICENSE)
 
-桌面端功能跟随上游 · `apps/zcode-cli` 仅作为内置 Agent 运行时 · 适配不引入运行时补丁
+桌面端功能跟随上游 · `apps/zcode-cli` 仅作为内置 Agent 运行时
 
 [移植文档](specs/ohos-port/)
 
