@@ -2226,7 +2226,8 @@ exceptions:
     rule: unmanaged-new-file
     paths:
       - packages/desktop/src/main/desktopOhosTerminalBroker.ts
-    reason: OHOS 终端 broker 的平台薄适配（specs/ohos-port/impl/impl-03 §9）：Main 只启动用户 CLT Node 的 broker 子进程并转发 MessagePort，broker 持有系统 /usr/bin/zsh，Host 仍是终端服务所有者；不承载业务状态，接管整个 desktop main 目录不在本次范围内。
+      - packages/desktop/src/main/desktopOhosTerminalZdotdir.ts
+    reason: OHOS 终端 broker 的平台薄适配（specs/ohos-port/impl/impl-03 §9、impl-07）：Main 只启动用户 CLT Node 的 broker 子进程并转发 MessagePort，broker 持有系统 /usr/bin/zsh，Host 仍是终端服务所有者；ZDOTDIR 垫片（生成与开关判据）只负责让登录 shell 在用户 rc 之后把桥目录前置到 PATH，不改用户 rc。不承载业务状态，接管整个 desktop main 目录不在本次范围内。
   - id: ohos-service-platform-helpers
     rule: unmanaged-new-file
     paths:

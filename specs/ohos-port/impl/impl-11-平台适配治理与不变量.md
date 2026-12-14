@@ -16,7 +16,7 @@
 
 | 决策                                | 内容                                                                                                                                                                                                                                                      |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **D1 单控制通道（含开发自测豁免）** | 产品级桌面控制只保留 CUA → ArkTS 桥；设备调试只经 `hdc-direct` CLI + skill，不提供工具面。豁免：调试 workspace 自建应用时允许经 `shell` 用 `uitest`/`snapshot_display`（边界见 [impl-07](impl-07-设备通道与调试.md)；CUA 跨应用注入失效期间的开发环保障） |
+| **D1 单控制通道（含开发自测豁免）** | 产品级桌面控制只保留 CUA → ArkTS 桥；设备调试只经 `hdc`/`hdc-direct` CLI + skill，不提供工具面。豁免：调试 workspace 自建应用时允许经 `shell` 用 `uitest`/`snapshot_display`（边界见 [impl-07](impl-07-设备通道与调试.md)；CUA 跨应用注入失效期间的开发环保障） |
 | **D2 平台身份显式化**               | `ZCODE_OHOS_RUNTIME=1` 为权威信号（host 引导注入、env 继承）；`isOhosRuntime()` 只做加法，缺省判定不变                                                                                                                                                    |
 | **D3 一个事实源**                   | 路径、状态、请求协议各有唯一所有者；main 只读/写请求，ArkTS 只写状态；路径常量由契约测试钉住                                                                                                                                                              |
 
@@ -26,11 +26,11 @@
 控制（唯一通道）
   Renderer / Agent ──IPC / 文件桥──▶ :cua 进程（cua HAR）──▶ 系统能力
   设备调试（旁路，不控制）
-  agent Bash（hdc-direct）/ devecocli（device 子命令经兼容 CLT）──TCP target──▶ hdcd
+  agent Bash（hdc → hdc-direct）/ devecocli（CLT 变量指向镜像根）──TCP target──▶ hdcd
 ```
 
 - **控制**：CUA runtime（`packages/zcode-cua/ohos-computer-use.js`）编排，`:cua` 进程里的 ArkTS 执行；审批沿用上游 CUA 流程（[impl-06](impl-06-本机电脑控制.md)）。
-- **调试**：agent 经 Bash 的 `hdc-direct`/`bm`/`aa` 只做 list/shell/file/install/设备信息，不提供 UI 控制；提示词由内置 skill `ohos-dev` 承担（[impl-07](impl-07-设备通道与调试.md)）。
+- **调试**：agent 经 Bash 的 `hdc`/`bm`/`aa` 只做 list/shell/file/install/设备信息，不提供 UI 控制；提示词由内置 skill `ohos-dev` 承担（[impl-07](impl-07-设备通道与调试.md)）。
 
 ## 4 不变量
 

@@ -119,6 +119,12 @@ host 引导 ── 有快照：PATH 整体替换 + 用户键覆盖；无快照�
   `ohosTerminalPty.ts`（Host 侧协议与客户端）。模拟器上 `shouldAttachOhosTerminalBroker()`
   为 false（`isOhosEmulatorRuntime`），即模拟器没有终端 broker。
 - 说明：Main 在引导阶段写好 broker 脚本（数据根 `terminal/ohos-terminal-broker.mjs`）和 Agent Bash 的 wrapper（应用沙箱 `zcode-terminal/zsh`，因为 Host/Agent 与 Main 的 uid 不同，用户 home 下的脚本可能不可执行），重启即重写，幂等。
+- 应用内终端的 PATH 钉扎：broker 在 `-il`/`-ilc` 两处 spawn 的 env 里设 `ZDOTDIR=<垫片>` 与
+  `ZCODE_OHOS_REAL_ZDOTDIR`；垫片（应用沙箱 `zcode-terminal/zdotdir/`，main 按当前桥目录重建）
+  逐个启动文件接力：用户的 `.zshenv`/`.zprofile`/`.zshrc`/`.zlogin` 照常执行（期间看到真实
+  `ZDOTDIR`），最后 `.zlogin` 把 `<realHome>/.zcode/bridge/bin` 去重后前置到 `PATH` 最前，再还原
+  `ZDOTDIR`。用户 rc 重算的 `PATH` 顺序不影响终端里的 `hdc`；垫片内容与开关见
+  [impl-07](impl-07-设备通道与调试.md)。
 
 ### 10. 没有 PTY（`/dev/ptmx` 被 SELinux 拒）
 

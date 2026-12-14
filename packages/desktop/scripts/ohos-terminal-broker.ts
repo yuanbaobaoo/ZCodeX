@@ -5,7 +5,8 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createServer } from "node:net";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 const shell = process.env.ZCODE_TERMINAL_SHELL || "/usr/bin/zsh";
 interface BrokerMessage {
@@ -16,6 +17,17 @@ interface BrokerMessage {
   cwd?: string;
   data?: string;
   command?: string;
+}
+
+// 应用内终端的 PATH 钉扎（impl-07）：main 写出 ZDOTDIR 垫片并在此下发目录；垫片跑完用户
+// 启动文件后把桥目录前置到 PATH，裸 hdc / hdc-direct / devecocli / ssh / scp 都落到应用生成物。
+// 目录或垫片的 .zlogin 不在时不接管 ZDOTDIR：否则 shell 一个启动文件都读不到，用户 rc 全失效。
+function applyZdotdirShim(env: Record<string, string | undefined>): void {
+  const shimDir = process.env.ZCODE_OHOS_TERMINAL_ZDOTDIR;
+  if (!shimDir || !existsSync(join(shimDir, ".zlogin"))) return;
+  const real = env.ZDOTDIR || env.HOME;
+  env.ZDOTDIR = shimDir;
+  if (real) env.ZCODE_OHOS_REAL_ZDOTDIR = real;
 }
 
 const sessions = new Map<string, ChildProcess>();
@@ -45,6 +57,7 @@ function startSession(message: BrokerMessage): void {
   delete env.NODE_OPTIONS;
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.ELECTRON_EXEC_PATH_OHOS;
+  applyZdotdirShim(env);
   const child = spawn(shell, ["-il"], { cwd: message.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
   let lastChar = "";
   const normalize = (chunk: string): string => {
@@ -102,6 +115,7 @@ const execServer = createServer((socket) => {
       delete env.NODE_OPTIONS;
       delete env.ELECTRON_RUN_AS_NODE;
       delete env.ELECTRON_EXEC_PATH_OHOS;
+      applyZdotdirShim(env);
       const child = spawn(shell, ["-ilc", request.command], {
         cwd: request.cwd,
         env,

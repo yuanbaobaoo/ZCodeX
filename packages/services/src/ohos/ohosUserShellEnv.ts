@@ -5,16 +5,22 @@ import {
   constants,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
+  rmSync,
   rmdirSync,
+  statSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  isOhosHdcBridgeEnabled,
   isOhosRuntime,
   isZCodeCuaInternalFeatureEnabled,
   ZCODE_OHOS_CUA_RUNTIME_ENV_KEY,
@@ -129,19 +135,112 @@ function buildSshWrapperScript(realHome: string, tool: "ssh" | "scp"): string {
 }
 
 /**
- * devecocli 兼容 CLT 根：devecocli 不看 PATH，只从 `DEVECO_CLI_CLT_PATH` 推导
- * `<root>/sdk/default/openharmony/toolchains/hdc`。这里生成一个仅含版本信息与
- * `hdc` 转发器的骨架，让 `device`/`log`/`ui` 这些纯设备命令走随包 hdc-direct；
- * 构建类命令不经过这里（分发启动器对它们保持用户原环境）。
+ * devecocli 的镜像 CLT 根：devecocli 不读 PATH，只从 `COMMAND_LINE_TOOL_PATH` 推导
+ * `<root>/sdk/default/openharmony/toolchains/hdc`，并对 node / ohpm / hvigor / sdk / hdc
+ * 做 realpath 包含性校验。这 5 条路径在镜像里是真实对象，其余条目链接到真实 CLT（impl-07）。
  */
-export function ohosDevecocliShimDir(realHome: string): string {
+export function ohosDevecocliCltMirrorDir(realHome: string): string {
   return join(realHome, ".zcode", "bridge", "devecocli-clt");
 }
 
-const DEVECOCLI_SHIM_CLT_VERSION = "# Version: 26.0.0";
-const DEVECOCLI_SHIM_API_VERSION = 26;
+// 镜像里必须是真实目录的层：devecocli 会 realpath，链接会落回真实 CLT 的 toolchains。
+const DEVECOCLI_MIRROR_REAL_DIR_SEGMENTS: readonly (readonly string[])[] = [
+  ["sdk"],
+  ["sdk", "default"],
+  ["sdk", "default", "openharmony"],
+  ["sdk", "default", "openharmony", "toolchains"],
+];
 
-function buildDevecocliHdcWrapper(hdcDirectPath: string): string {
+const DEVECOCLI_TOOLCHAINS_SEGMENTS = ["sdk", "default", "openharmony", "toolchains"] as const;
+
+// 这三项同样是 devecocli 的 realpath 校验对象：目录与 bin/ 必须真实，bin/ 下被校验的那个
+// 文件真实物化（node 用包装脚本，ohpm/hvigor 逐字节拷贝），其余条目继续链接到真实 CLT。
+const DEVECOCLI_MIRROR_ENTRIES: readonly { dir: string; checkedFile: string }[] = [
+  { dir: "node", checkedFile: "node" },
+  { dir: "ohpm", checkedFile: "pm-cli.js" },
+  { dir: "hvigor", checkedFile: "hvigorw.js" },
+];
+
+function readEntryNames(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+// 用符号链接替换路径；已指向同一目标时不动（幂等重建）。
+function replaceWithSymlink(linkPath: string, target: string): void {
+  try {
+    if (lstatSync(linkPath).isSymbolicLink() && readlinkSync(linkPath) === target) return;
+    rmSync(linkPath, { recursive: true, force: true });
+  } catch {
+    // 不存在：直接创建
+  }
+  symlinkSync(target, linkPath);
+}
+
+/** 把 sourceDir 的条目镜像成 targetDir 里的链接，并删掉 targetDir 里多出来的条目。 */
+function mirrorChildren(
+  sourceDir: string,
+  targetDir: string,
+  isMirrored: (name: string) => boolean,
+  keep: readonly string[] = [],
+): void {
+  const desired = new Set<string>();
+  for (const name of readEntryNames(sourceDir)) {
+    if (!isMirrored(name)) continue;
+    desired.add(name);
+    replaceWithSymlink(join(targetDir, name), join(sourceDir, name));
+  }
+  for (const name of readEntryNames(targetDir)) {
+    if (desired.has(name) || keep.includes(name)) continue;
+    rmSync(join(targetDir, name), { recursive: true, force: true });
+  }
+}
+
+// 被校验路径必须是真实目录：符号链接会让 realpath 落回真实 CLT。
+function ensureRealDirSync(path: string): void {
+  try {
+    if (lstatSync(path).isDirectory()) return;
+    rmSync(path, { recursive: true, force: true });
+  } catch {
+    // 不存在：直接建
+  }
+  mkdirSync(path, { recursive: true });
+}
+
+/** 逐字节拷贝；内容一致时不重写（幂等重建），真实 CLT 内容变了才重新拷贝。 */
+function ensureCopiedFile(mirrorPath: string, realPath: string): boolean {
+  try {
+    const source = readFileSync(realPath);
+    try {
+      const stats = lstatSync(mirrorPath);
+      if (stats.isFile() && stats.size === source.length && readFileSync(mirrorPath).equals(source)) {
+        return true;
+      }
+    } catch {
+      // 不存在或不可读：走复制
+    }
+    rmSync(mirrorPath, { recursive: true, force: true });
+    copyFileSync(realPath, mirrorPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// devecocli 用 <root>/node/bin/node 执行 hvigor/hvigorw 脚本，node 自身必须是镜像内的文件。
+function buildDevecocliNodeWrapper(realNodePath: string): string {
+  return [
+    "#!/bin/sh",
+    "# zcode-ohos 生成（可安全删除，下次启动重建）：devecocli 只接受工具链根内的 node。",
+    `exec "${realNodePath}" "$@"`,
+    "",
+  ].join("\n");
+}
+
+function buildToolchainsHdcForwarder(hdcDirectPath: string): string {
   return [
     "#!/bin/sh",
     "# zcode-ohos 生成（可安全删除，下次启动重建）：devecocli 的 hdc 调用转到随包 hdc-direct。",
@@ -150,31 +249,83 @@ function buildDevecocliHdcWrapper(hdcDirectPath: string): string {
   ].join("\n");
 }
 
-/** 生成兼容 CLT 骨架并返回根目录；目录不可写时返回 undefined。 */
-export function ensureOhosDevecocliShim(realHome: string): string | undefined {
-  const root = ohosDevecocliShimDir(realHome);
-  const toolchainsDir = join(root, "sdk", "default", "openharmony", "toolchains");
-  const hdcDirectPath = join(ohosSshWrapperBinDir(realHome), "hdc-direct");
+/** 按真实 CLT 重建镜像根并返回根目录；真实 CLT 不可读或目录不可写时返回 undefined。 */
+export function ensureOhosDevecocliCltMirror(
+  realHome: string,
+  realCltRoot: string | undefined,
+): string | undefined {
+  const root = ohosDevecocliCltMirrorDir(realHome);
+  const real = realCltRoot?.trim();
+  // 自己就是镜像根时跳过：为它建链接会打回自身。
+  if (!real || real === root) return undefined;
+  const realSdk = join(real, "sdk", "default", "openharmony");
+  const realCheckedFiles = DEVECOCLI_MIRROR_ENTRIES.map((entry) =>
+    join(real, entry.dir, "bin", entry.checkedFile),
+  );
   try {
-    mkdirSync(toolchainsDir, { recursive: true });
-    for (const rel of [
-      ["sdk", "default", "openharmony", "native"],
-      ["sdk", "default", "openharmony", "previewer"],
-    ]) {
-      mkdirSync(join(root, ...rel), { recursive: true });
+    if (!statSync(realSdk).isDirectory()) return undefined;
+    // 缺任一被校验路径就整体跳过：半成品镜像会让 devecocli 的所有子命令失败。
+    for (const path of realCheckedFiles) {
+      if (!statSync(path).isFile()) return undefined;
     }
-    writeFileSync(join(root, "version.txt"), `${DEVECOCLI_SHIM_CLT_VERSION}\n`, "utf8");
-    writeFileSync(
-      join(root, "sdk", "default", "sdk-pkg.json"),
-      `${JSON.stringify({ apiVersion: DEVECOCLI_SHIM_API_VERSION })}\n`,
-      "utf8",
+  } catch {
+    return undefined; // 真实 CLT 不可读：不生成，保持用户原环境
+  }
+  const realNodeBin = join(real, "node", "bin", "node");
+  const realToolchains = join(real, ...DEVECOCLI_TOOLCHAINS_SEGMENTS);
+  const mirrorToolchains = join(root, ...DEVECOCLI_TOOLCHAINS_SEGMENTS);
+  const mirrorSdk = join(root, "sdk", "default", "openharmony");
+  const hdcDirectPath = join(ohosSshWrapperBinDir(realHome), "hdc-direct");
+  const materialized = DEVECOCLI_MIRROR_ENTRIES.map((entry) => entry.dir);
+  try {
+    for (const segments of DEVECOCLI_MIRROR_REAL_DIR_SEGMENTS) {
+      ensureRealDirSync(join(root, ...segments));
+    }
+    // 每层的下一跳是真实目录或物化文件，清理时必须保留，否则会把刚落好的镜像树删掉。
+    mirrorChildren(real, root, (name) => name !== "sdk" && !materialized.includes(name), [
+      "sdk",
+      ...materialized,
+    ]);
+    mirrorChildren(join(real, "sdk"), join(root, "sdk"), (name) => name !== "default", ["default"]);
+    mirrorChildren(
+      join(real, "sdk", "default"),
+      join(root, "sdk", "default"),
+      (name) => name !== "openharmony",
+      ["openharmony"],
     );
-    writeFileSync(
-      join(toolchainsDir, "oh-uni-package.json"),
-      `${JSON.stringify({ apiVersion: DEVECOCLI_SHIM_API_VERSION })}\n`,
-      "utf8",
+    mirrorChildren(realSdk, mirrorSdk, (name) => name !== "toolchains", ["toolchains"]);
+    mirrorChildren(realToolchains, mirrorToolchains, (name) => name !== "hdc", ["hdc"]);
+    for (const entry of DEVECOCLI_MIRROR_ENTRIES) {
+      const mirrorDir = join(root, entry.dir);
+      ensureRealDirSync(mirrorDir);
+      ensureRealDirSync(join(mirrorDir, "bin"));
+      mirrorChildren(join(real, entry.dir), mirrorDir, (name) => name !== "bin", ["bin"]);
+      mirrorChildren(
+        join(real, entry.dir, "bin"),
+        join(mirrorDir, "bin"),
+        (name) => name !== entry.checkedFile,
+        [entry.checkedFile],
+      );
+    }
+    const nodeReady = ensureWrapperScript(
+      join(root, "node", "bin", "node"),
+      buildDevecocliNodeWrapper(realNodeBin),
     );
-    if (!ensureWrapperScript(join(toolchainsDir, "hdc"), buildDevecocliHdcWrapper(hdcDirectPath))) {
+    const ohpmReady = ensureCopiedFile(
+      join(root, "ohpm", "bin", "pm-cli.js"),
+      join(real, "ohpm", "bin", "pm-cli.js"),
+    );
+    const hvigorReady = ensureCopiedFile(
+      join(root, "hvigor", "bin", "hvigorw.js"),
+      join(real, "hvigor", "bin", "hvigorw.js"),
+    );
+    if (!nodeReady || !ohpmReady || !hvigorReady) return undefined;
+    if (
+      !ensureWrapperScript(
+        join(mirrorToolchains, "hdc"),
+        buildToolchainsHdcForwarder(hdcDirectPath),
+      )
+    ) {
       return undefined;
     }
     return root;
@@ -183,17 +334,20 @@ export function ensureOhosDevecocliShim(realHome: string): string | undefined {
   }
 }
 
-/** 生成 `devecocli` 分发启动器：设备命令换 shim CLT，其余保持用户环境。 */
+/**
+ * `devecocli` 分发启动器：CLT 变量指向镜像根，devecocli 内部的 hdc 落到随包客户端。
+ * `ZCODE_OHOS_DEVECOCLI_REAL_CLT=1` 时不覆盖，直接用用户原环境（排障用）。
+ */
 export function ensureOhosDevecocliLauncher(
   realHome: string,
-  shimRoot: string,
+  mirrorRoot: string,
 ): string | undefined {
   const binDir = ohosSshWrapperBinDir(realHome);
   const script = [
     "#!/bin/sh",
     "# zcode-ohos 生成（可安全删除，下次启动重建）。",
-    "# devecocli 只从 DEVECO_CLI_CLT_PATH 推导 hdc；device/log/ui 用应用生成的兼容",
-    "# CLT 根（hdc -> 随包 hdc-direct），其余子命令保持用户原环境。",
+    "# devecocli 只从 CLT 变量推导 hdc；两个变量都指向镜像根，构建、签名与设备命令都落在",
+    "# 真实 CLT 的目录树上（impl-07）。",
     `SELF_DIR="${binDir}"`,
     'REAL=""',
     "IFS=:; for d in $PATH; do",
@@ -202,10 +356,11 @@ export function ensureOhosDevecocliLauncher(
     '  if [ -x "$d/devecocli" ]; then REAL="$d/devecocli"; break; fi',
     "done",
     'if [ -z "$REAL" ]; then echo "devecocli: not found in PATH" >&2; exit 127; fi',
-    'case "$1" in',
-    '  device|log|ui) DEVECO_CLI_CLT_PATH="' + shimRoot + '" exec "$REAL" "$@" ;;',
-    '  *) exec "$REAL" "$@" ;;',
-    "esac",
+    'if [ "${ZCODE_OHOS_DEVECOCLI_REAL_CLT:-}" = "1" ]; then exec "$REAL" "$@"; fi',
+    `COMMAND_LINE_TOOL_PATH="${mirrorRoot}"`,
+    `DEVECO_CLI_CLT_PATH="${mirrorRoot}"`,
+    "export COMMAND_LINE_TOOL_PATH DEVECO_CLI_CLT_PATH",
+    'exec "$REAL" "$@"',
     "",
   ].join("\n");
   try {
@@ -217,11 +372,10 @@ export function ensureOhosDevecocliLauncher(
 }
 
 /**
- * `hdc-direct` 启动器：应用自带的 TCP 直连客户端（impl-07）。
+ * 桥目录的 hdc 入口（impl-07）：`hdc-direct` 是应用自带的 TCP 直连客户端，`hdc` 转发到它。
  *
- * 只暴露 `hdc-direct`，不接管用户环境里的 `hdc`——用户可以用任意方式提供 hdc
- * （HiShell PATH、.zshrc、CLT、brew…），应用不猜、也不写死任何安装布局。
- * 放在桥目录是因为它本来就在登录 shell 的 PATH 上；脚本只负责用 PATH 里的
+ * zcode 自身子进程（agent Bash、终端、脚本、devecocli）里的 hdc 都走这里；用户自己的
+ * shell 不经过桥目录，仍用自己安装的 hdc。脚本不写死任何 CLT 路径，只用 PATH 里的
  * `node` 执行随包 CLI，找不到资产或 node 时明确报错退出 127。
  */
 const LEGACY_HDC_STATE_DIR = ".harmony";
@@ -296,7 +450,19 @@ function buildHdcDirectLauncherScript(keyDir: string): string {
   ].join("\n");
 }
 
-/** 生成 `hdc` 启动器并返回桥目录；目录不可写时返回 undefined，不阻断启动。 */
+function buildHdcLauncherScript(keyDir: string, hdcDirectPath: string): string {
+  return [
+    "#!/bin/sh",
+    "# zcode-ohos 生成（可安全删除，下次启动重建）。",
+    "# zcode 自身子进程按 PATH 解析 hdc 时统一走随包 hdc-direct；用户自己的 shell 不经过这里。",
+    `HDC_KEY_DIR=${shellQuote(keyDir)}`,
+    "export HDC_KEY_DIR",
+    `exec "${hdcDirectPath}" "$@"`,
+    "",
+  ].join("\n");
+}
+
+/** 生成 `hdc`/`hdc-direct` 启动器并返回桥目录；目录不可写时返回 undefined，不阻断启动。 */
 export function ensureOhosHdcDirectLauncher(realHome: string): string | undefined {
   const binDir = ohosSshWrapperBinDir(realHome);
   try {
@@ -311,9 +477,31 @@ export function ensureOhosHdcDirectLauncher(realHome: string): string | undefine
   } catch {
     return undefined;
   }
-  return ensureWrapperScript(join(binDir, "hdc-direct"), buildHdcDirectLauncherScript(keyDir))
-    ? binDir
-    : undefined;
+  const hdcDirectPath = join(binDir, "hdc-direct");
+  if (!ensureWrapperScript(hdcDirectPath, buildHdcDirectLauncherScript(keyDir))) return undefined;
+  // 同一门禁下的 PATH 入口：任何按 PATH 解析 hdc 的进程（脚本、hvigor、devecocli）都落到随包客户端。
+  ensureWrapperScript(join(binDir, "hdc"), buildHdcLauncherScript(keyDir, hdcDirectPath));
+  return binDir;
+}
+
+const GENERATED_SCRIPT_MARKER = "zcode-ohos 生成";
+
+function removeGeneratedScript(path: string): void {
+  try {
+    if (!readFileSync(path, "utf8").includes(GENERATED_SCRIPT_MARKER)) return;
+    unlinkSync(path);
+  } catch {
+    // 不存在或不可读：无需清理
+  }
+}
+
+/** 关闭随包桥时清掉应用生成的入口，hdc 回落到用户环境的客户端（impl-07）。 */
+function removeOhosHdcBridgeArtifacts(realHome: string): void {
+  const binDir = ohosSshWrapperBinDir(realHome);
+  for (const name of ["hdc", "hdc-direct", "devecocli"] as const) {
+    removeGeneratedScript(join(binDir, name));
+  }
+  rmSync(ohosDevecocliCltMirrorDir(realHome), { recursive: true, force: true });
 }
 
 function ensureWrapperScript(path: string, content: string): boolean {
@@ -418,16 +606,29 @@ export function applyOhosUserShellEnvToProcessEnv(
   const hasSnapshotPath = snapshotApplied.includes("PATH");
 
   // ssh/scp wrapper 前置：平台属主校验坑 + 子进程视图差异的正解（02）。
-  // hdc-direct 放在同一桥目录（已在登录 shell PATH 上），不接管用户的 hdc（impl-07）。
+  // hdc 入口放在同一桥目录：hdc 与 hdc-direct 都由应用提供，用户自己的 shell 不经过它（impl-07）。
   const sshWrapperBinDir = ensureOhosSshWrappers(realHome);
-  const hdcBinDir = ensureOhosHdcDirectLauncher(realHome);
+  const hdcBridgeEnabled = isOhosHdcBridgeEnabled();
+  const hdcBinDir = hdcBridgeEnabled ? ensureOhosHdcDirectLauncher(realHome) : undefined;
   if (hdcBinDir) {
     // 子进程（agent/Bash/MCP）即使绕过启动器直接调随包 hdc-direct，也落在应用数据目录。
     process.env.HDC_KEY_DIR = ohosHdcKeyDir(realHome);
-  }
-  const devecocliShimDir = hdcBinDir ? ensureOhosDevecocliShim(realHome) : undefined;
-  if (devecocliShimDir) {
-    ensureOhosDevecocliLauncher(realHome, devecocliShimDir);
+    // 镜像 CLT 根跟随真实 CLT 重建，只把 toolchains/hdc 换成随包客户端；真实 CLT 不完整时不生成。
+    const mirrorRoot = ensureOhosDevecocliCltMirror(
+      realHome,
+      resolveCommandLineToolPath(process.env),
+    );
+    if (mirrorRoot) {
+      ensureOhosDevecocliLauncher(realHome, mirrorRoot);
+    } else {
+      // 镜像根建不出来（真实 CLT 缺被校验文件、不可读，或桥目录不可写）：清掉应用生成的
+      // 启动器与上一次留下的镜像根，devecocli 回落用户原环境。只删带生成标记的脚本，
+      // hdc / hdc-direct / ssh / scp 与密钥目录保持不动（impl-07）。
+      removeGeneratedScript(join(hdcBinDir, "devecocli"));
+      rmSync(ohosDevecocliCltMirrorDir(realHome), { recursive: true, force: true });
+    }
+  } else if (!hdcBridgeEnabled) {
+    removeOhosHdcBridgeArtifacts(realHome);
   }
   const wrapperBinDir = sshWrapperBinDir ?? hdcBinDir;
   if (wrapperBinDir) {
@@ -474,7 +675,7 @@ export function resolveOhosHdcTarget(readPort: () => string): string | undefined
 /**
  * devecocli 只认 `COMMAND_LINE_TOOL_PATH`，不吃 `DEVECO_CLI_CLT_PATH`；而用户环境
  * 通常只配后者。这里补一个别名（显式值优先，不覆盖），让外置工具按正常流程找到
- * 真实 CLT，不依赖任何 shim（impl-07）。
+ * 真实 CLT；镜像根的覆盖只发生在 devecocli 启动器里（impl-07）。
  */
 export function resolveCommandLineToolPath(env: NodeJS.ProcessEnv): string | undefined {
   const explicit = env.COMMAND_LINE_TOOL_PATH?.trim();
@@ -501,7 +702,7 @@ export function bootstrapOhosHostUserShellEnv(): void {
     process.env.TMPDIR = tmpDir;
     logger.info(undefined, `TMPDIR=${tmpDir}`);
   }
-  // 设备通道（impl-07）：`hdc` 由桥目录启动器转发到官方 CLI（见 apply 阶段），
+  // 设备通道（impl-07）：`hdc` 由桥目录启动器转发到随包 hdc-direct（见 apply 阶段），
   // 这里把本机 hdcd 端口解析成 ZCODE_HDC_TARGET 供 skill / Agent 直接使用。
   const commandLineToolPath = resolveCommandLineToolPath(process.env);
   if (commandLineToolPath) {

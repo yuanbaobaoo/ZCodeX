@@ -12,8 +12,18 @@ export const ZCODE_OHOS_CUA_RUNTIME_ENV_KEY = "ZCODE_OHOS_CUA_RUNTIME";
 // 随 env 继承到 host/agent/Bash，让 agent 自知文件访问面。快照语义：桥文件后续变化
 // 经 watch 刷新 main env，只影响之后拉起的子进程（设置页改动以新会话生效）。
 export const ZCODE_OHOS_FULL_DISK_ACCESS_ENV_KEY = "ZCODE_OHOS_FULL_DISK_ACCESS";
+// impl-07：随包 hdc-direct 的总开关。打包侧据此决定是否内置资产，host 侧据此决定是否生成
+// 桥目录里的 hdc/hdc-direct/devecocli 启动器；关闭时 hdc 回落用户环境的客户端。
+const ZCODE_OHOS_HDC_BRIDGE_ENV_KEY = "ZCODE_OHOS_HDC_BRIDGE";
 
 type EnvRecord = Record<string, string | undefined>;
+
+const OHOS_HDC_BRIDGE_DISABLED_VALUES = new Set(["0", "off", "false", "native", "disabled"]);
+
+export function isOhosHdcBridgeEnabled(env: EnvRecord = readProcessEnv()): boolean {
+  const raw = env[ZCODE_OHOS_HDC_BRIDGE_ENV_KEY]?.trim().toLowerCase();
+  return !(raw && OHOS_HDC_BRIDGE_DISABLED_VALUES.has(raw));
+}
 
 // 鸿蒙 process.platform 在 132 基线报 "openharmony"，v40 报 "ohos"；平台分支统一走本入口。
 // 必须保持纯函数（preload 禁用 node:fs），详见 specs/ohos-port/impl/impl-03。

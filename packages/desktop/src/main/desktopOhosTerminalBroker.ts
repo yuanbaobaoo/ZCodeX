@@ -3,7 +3,13 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MessagePortMain } from "electron";
 import { isOhosRuntime } from "@zcode/shared";
+import { ohosSshWrapperBinDir, resolveOhosRealHome } from "@zcode/services/ohos";
 import { isOhosEmulatorRuntime } from "./desktopOhosDeviceProfile.js";
+import {
+  ensureOhosTerminalZdotdirShim,
+  isOhosTerminalPathPinEnabled,
+  OHOS_TERMINAL_ZDOTDIR_ENV_KEY,
+} from "./desktopOhosTerminalZdotdir.js";
 import type {
   OhosPtyHostToMainMessage,
   OhosPtyMainToHostMessage,
@@ -20,7 +26,11 @@ interface BrokerDependencies {
   };
 }
 
-const BROKER_SOURCE = "#!/usr/bin/env node\n// OHOS terminal broker POC: owns /usr/bin/zsh and speaks ohos-pty JSON lines over stdio.\n// Main starts this with the CLT Node runtime; Host connects through a relayed MessagePort.\nimport { spawn } from \"node:child_process\";\nimport { createInterface } from \"node:readline\";\nimport { createServer } from \"node:net\";\nimport { writeFileSync } from \"node:fs\";\n\nconst shell = process.env.ZCODE_TERMINAL_SHELL || '/usr/bin/zsh';\nconst sessions = new Map();\nlet nextId = 0;\nfunction send(message) { process.stdout.write(JSON.stringify(message) + '\\n'); }\nfunction echoTransform(chunk) {\n  let echo = ''; let toShell = '';\n  for (const ch of chunk) {\n    if (ch === '\\r') { echo += '\\r\\n'; toShell += '\\n'; }\n    else if (ch === '\\u007f') { echo += '\\b \\b'; }\n    else { echo += ch; toShell += ch; }\n  }\n  return { echo, toShell };\n}\nfunction startSession(message) {\n  const sessionId = String(++nextId);\n  const env = Object.assign({}, message.env || {}, { SHELL: shell, TERM: 'xterm-256color' });\n  delete env.NODE_OPTIONS; delete env.ELECTRON_RUN_AS_NODE; delete env.ELECTRON_EXEC_PATH_OHOS;\n  const child = spawn(shell, ['-il'], { cwd: message.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });\n  let lastChar = '';\n  const normalize = (chunk) => {\n    let output = '';\n    for (const char of chunk) {\n      if (char === '\\n' && lastChar !== '\\r') output += '\\r';\n      output += char; lastChar = char;\n    }\n    return output;\n  };\n  sessions.set(sessionId, child);\n  child.stdout.on('data', (chunk) => send({ type: 'ohos-pty/data', sessionId, data: normalize(chunk.toString()) }));\n  child.stderr.on('data', (chunk) => send({ type: 'ohos-pty/data', sessionId, data: normalize(chunk.toString()) }));\n  child.on('spawn', () => send({ type: 'ohos-pty/spawned', requestId: message.requestId, sessionId, pid: child.pid }));\n  child.on('error', (error) => { send({ type: 'ohos-pty/spawn-failed', requestId: message.requestId, message: String(error) }); sessions.delete(sessionId); });\n  child.on('close', (code) => { sessions.delete(sessionId); send({ type: 'ohos-pty/exit', sessionId, exitCode: typeof code === 'number' ? code : 1 }); });\n  sessions.set(sessionId + ':child', child);\n}\n// Agent Bash 的 exec 通道：wrapper 以本机 TCP 连接，broker 用系统 zsh -ilc 执行。\nconst execServer = createServer((socket) => {\n  let buffer = '';\n  socket.on('data', (chunk) => {\n    buffer += chunk.toString();\n    let index = buffer.indexOf('\\n');\n    while (index >= 0) {\n      const line = buffer.slice(0, index);\n      buffer = buffer.slice(index + 1);\n      index = buffer.indexOf('\\n');\n      if (!line.trim()) continue;\n      let request;\n      try { request = JSON.parse(line); } catch { socket.end(); return; }\n      if (!request || request.type !== 'exec' || typeof request.command !== 'string') { socket.end(); return; }\n      const env = Object.assign({}, request.env || {}, { SHELL: shell, TERM: 'dumb' });\n      delete env.NODE_OPTIONS; delete env.ELECTRON_RUN_AS_NODE; delete env.ELECTRON_EXEC_PATH_OHOS;\n      const child = spawn(shell, ['-ilc', request.command], { cwd: request.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });\n      const sendData = (data) => { if (!socket.destroyed) socket.write(JSON.stringify({ type: 'data', data: data.toString() }) + '\\n'); };\n      child.stdout.on('data', sendData);\n      child.stderr.on('data', sendData);\n      child.on('error', () => { if (!socket.destroyed) socket.write(JSON.stringify({ type: 'exit', code: 127 }) + '\\n'); socket.end(); });\n      child.on('close', (code) => { if (!socket.destroyed) socket.write(JSON.stringify({ type: 'exit', code: typeof code === 'number' ? code : 1 }) + '\\n'); socket.end(); });\n      return;\n    }\n  });\n  socket.on('error', () => undefined);\n});\nconst portFile = process.env.ZCODE_TERMINAL_PORT_FILE;\nexecServer.listen(0, '127.0.0.1', () => {\n  const address = execServer.address();\n  if (portFile && address && typeof address === 'object') {\n    try { writeFileSync(portFile, String(address.port) + '\\n', 'utf8'); } catch { /* Main 会看到端口日志 */ }\n  }\n});\nconst lines = createInterface({ input: process.stdin });\nlines.on('line', (line) => {\n  let message;\n  try { message = JSON.parse(line); } catch { return; }\n  if (!message || typeof message !== 'object') return;\n  if (message.type === 'ohos-pty/spawn') { startSession(message); return; }\n  const child = sessions.get(message.sessionId);\n  if (!child) return;\n  if (message.type === 'ohos-pty/write') {\n    const { echo, toShell } = echoTransform(message.data || '');\n    if (echo) send({ type: 'ohos-pty/data', sessionId: message.sessionId, data: echo });\n    if (toShell && !child.stdin.destroyed) child.stdin.write(toShell);\n    return;\n  }\n  if (message.type === 'ohos-pty/kill') child.kill('SIGTERM');\n});\nconst shutdown = () => { for (const [key, value] of sessions) if (!key.endsWith(':child')) { try { value.kill('SIGTERM'); } catch {} } process.exit(0); };\nprocess.on('SIGTERM', shutdown);\nprocess.on('SIGINT', shutdown);\nlines.on('close', shutdown);";
+const BROKER_SOURCE = "#!/usr/bin/env node\n// OHOS terminal broker POC: owns /usr/bin/zsh and speaks ohos-pty JSON lines over stdio.\n// Main starts this with the CLT Node runtime; Host connects through a relayed MessagePort.\nimport { spawn } from \"node:child_process\";\nimport { createInterface } from \"node:readline\";\nimport { createServer } from \"node:net\";\nimport { existsSync, writeFileSync } from \"node:fs\";\n\nconst shell = process.env.ZCODE_TERMINAL_SHELL || '/usr/bin/zsh';\n// 应用内终端的 PATH 钉扎（impl-07）：main 写出 ZDOTDIR 垫片并下发目录，垫片跑完用户启动文件\n// 后把桥目录前置到 PATH；目录或 .zlogin 不在时不接管 ZDOTDIR，用户 rc 保持原样。\nfunction applyZdotdirShim(env) {\n  const dir = process.env.ZCODE_OHOS_TERMINAL_ZDOTDIR;\n  if (!dir || !existsSync(dir + '/.zlogin')) return;\n  const real = env.ZDOTDIR || env.HOME;\n  env.ZDOTDIR = dir;\n  if (real) env.ZCODE_OHOS_REAL_ZDOTDIR = real;\n}\nconst sessions = new Map();\nlet nextId = 0;\nfunction send(message) { process.stdout.write(JSON.stringify(message) + '\\n'); }\nfunction echoTransform(chunk) {\n  let echo = ''; let toShell = '';\n  for (const ch of chunk) {\n    if (ch === '\\r') { echo += '\\r\\n'; toShell += '\\n'; }\n    else if (ch === '\\u007f') { echo += '\\b \\b'; }\n    else { echo += ch; toShell += ch; }\n  }\n  return { echo, toShell };\n}\nfunction startSession(message) {\n  const sessionId = String(++nextId);\n  const env = Object.assign({}, message.env || {}, { SHELL: shell, TERM: 'xterm-256color' });\n  delete env.NODE_OPTIONS; delete env.ELECTRON_RUN_AS_NODE; delete env.ELECTRON_EXEC_PATH_OHOS;\n  applyZdotdirShim(env);\n  const child = spawn(shell, ['-il'], { cwd: message.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });\n  let lastChar = '';\n  const normalize = (chunk) => {\n    let output = '';\n    for (const char of chunk) {\n      if (char === '\\n' && lastChar !== '\\r') output += '\\r';\n      output += char; lastChar = char;\n    }\n    return output;\n  };\n  sessions.set(sessionId, child);\n  child.stdout.on('data', (chunk) => send({ type: 'ohos-pty/data', sessionId, data: normalize(chunk.toString()) }));\n  child.stderr.on('data', (chunk) => send({ type: 'ohos-pty/data', sessionId, data: normalize(chunk.toString()) }));\n  child.on('spawn', () => send({ type: 'ohos-pty/spawned', requestId: message.requestId, sessionId, pid: child.pid }));\n  child.on('error', (error) => { send({ type: 'ohos-pty/spawn-failed', requestId: message.requestId, message: String(error) }); sessions.delete(sessionId); });\n  child.on('close', (code) => { sessions.delete(sessionId); send({ type: 'ohos-pty/exit', sessionId, exitCode: typeof code === 'number' ? code : 1 }); });\n  sessions.set(sessionId + ':child', child);\n}\n// Agent Bash 的 exec 通道：wrapper 以本机 TCP 连接，broker 用系统 zsh -ilc 执行。\nconst execServer = createServer((socket) => {\n  let buffer = '';\n  socket.on('data', (chunk) => {\n    buffer += chunk.toString();\n    let index = buffer.indexOf('\\n');\n    while (index >= 0) {\n      const line = buffer.slice(0, index);\n      buffer = buffer.slice(index + 1);\n      index = buffer.indexOf('\\n');\n      if (!line.trim()) continue;\n      let request;\n      try { request = JSON.parse(line); } catch { socket.end(); return; }\n      if (!request || request.type !== 'exec' || typeof request.command !== 'string') { socket.end(); return; }\n      const env = Object.assign({}, request.env || {}, { SHELL: shell, TERM: 'dumb' });\n      delete env.NODE_OPTIONS; delete env.ELECTRON_RUN_AS_NODE; delete env.ELECTRON_EXEC_PATH_OHOS;\n      applyZdotdirShim(env);\n      const child = spawn(shell, ['-ilc', request.command], { cwd: request.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });\n      const sendData = (data) => { if (!socket.destroyed) socket.write(JSON.stringify({ type: 'data', data: data.toString() }) + '\\n'); };\n      child.stdout.on('data', sendData);\n      child.stderr.on('data', sendData);\n      child.on('error', () => { if (!socket.destroyed) socket.write(JSON.stringify({ type: 'exit', code: 127 }) + '\\n'); socket.end(); });\n      child.on('close', (code) => { if (!socket.destroyed) socket.write(JSON.stringify({ type: 'exit', code: typeof code === 'number' ? code : 1 }) + '\\n'); socket.end(); });\n      return;\n    }\n  });\n  socket.on('error', () => undefined);\n});\nconst portFile = process.env.ZCODE_TERMINAL_PORT_FILE;\nexecServer.listen(0, '127.0.0.1', () => {\n  const address = execServer.address();\n  if (portFile && address && typeof address === 'object') {\n    try { writeFileSync(portFile, String(address.port) + '\\n', 'utf8'); } catch { /* Main 会看到端口日志 */ }\n  }\n});\nconst lines = createInterface({ input: process.stdin });\nlines.on('line', (line) => {\n  let message;\n  try { message = JSON.parse(line); } catch { return; }\n  if (!message || typeof message !== 'object') return;\n  if (message.type === 'ohos-pty/spawn') { startSession(message); return; }\n  const child = sessions.get(message.sessionId);\n  if (!child) return;\n  if (message.type === 'ohos-pty/write') {\n    const { echo, toShell } = echoTransform(message.data || '');\n    if (echo) send({ type: 'ohos-pty/data', sessionId: message.sessionId, data: echo });\n    if (toShell && !child.stdin.destroyed) child.stdin.write(toShell);\n    return;\n  }\n  if (message.type === 'ohos-pty/kill') child.kill('SIGTERM');\n});\nconst shutdown = () => { for (const [key, value] of sessions) if (!key.endsWith(':child')) { try { value.kill('SIGTERM'); } catch {} } process.exit(0); };\nprocess.on('SIGTERM', shutdown);\nprocess.on('SIGINT', shutdown);\nlines.on('close', shutdown);";
+
+// 终端 broker 相关产物的沙箱目录：broker wrapper 与 ZDOTDIR 垫片都放这里（Host/Agent 与
+// Main 的 uid 不同，用户 home 下的脚本可能不可执行）。
+const OHOS_TERMINAL_SANDBOX_DIR = "/data/storage/el2/base/files/zcode-terminal";
 
 export function shouldAttachOhosTerminalBroker(): boolean {
   if (!isOhosRuntime()) return false;
@@ -107,7 +117,7 @@ export function prepareOhosAgentShell(): string | undefined {
     join(process.env.HOME?.trim() || "/data/storage/el2/base/files", ".zcode");
   // Host/Agent 与 Main 的 uid 不同，用户 home 下的 wrapper 可能不可执行；
   // 放到应用沙箱（同 bundle 共享）保证 Agent Bash 能 exec。
-  const sandboxDir = "/data/storage/el2/base/files/zcode-terminal";
+  const sandboxDir = OHOS_TERMINAL_SANDBOX_DIR;
   const portFile = join(sandboxDir, "broker-port.txt");
   const wrapperPath = join(sandboxDir, "zsh");
   try {
@@ -125,6 +135,25 @@ export function prepareOhosAgentShell(): string | undefined {
   };
   process.env.ZCODE_OHOS_AGENT_SHELL = wrapperPath;
   return wrapperPath;
+}
+
+// 应用内终端的 PATH 钉扎（impl-07）：垫片写到与 broker wrapper 同级的沙箱目录，经 broker
+// 进程 env 下发。开关关闭、桥目录不存在或写不出来时返回 undefined——broker 不设 ZDOTDIR，
+// 终端保持用户 rc 的原样 PATH，启动不被阻断。
+function prepareOhosTerminalZdotdir(
+  logger: BrokerDependencies["logger"],
+): string | undefined {
+  if (!isOhosTerminalPathPinEnabled()) return undefined;
+  const realHome = resolveOhosRealHome();
+  if (!realHome) return undefined;
+  const shimDir = ensureOhosTerminalZdotdirShim({
+    shimDir: join(OHOS_TERMINAL_SANDBOX_DIR, "zdotdir"),
+    bridgeBinDir: ohosSshWrapperBinDir(realHome),
+  });
+  if (!shimDir) {
+    logger.warn("[ohos-terminal] zdotdir shim unavailable; terminal keeps the user PATH");
+  }
+  return shimDir;
 }
 
 export function attachOhosTerminalBroker(
@@ -163,6 +192,7 @@ export function attachOhosTerminalBroker(
     dependencies.logger.error("[ohos-terminal] cannot write broker script", error);
     return () => {};
   }
+  const zdotdirShim = prepareOhosTerminalZdotdir(dependencies.logger);
   const child: ChildProcessWithoutNullStreams = spawn(nodePath, [brokerPath], {
     cwd: dataRoot,
     env: {
@@ -170,11 +200,17 @@ export function attachOhosTerminalBroker(
       ELECTRON_RUN_AS_NODE: "1",
       ZCODE_OHOS_RUNTIME: "1",
       ...(preparedShell ? { ZCODE_TERMINAL_PORT_FILE: preparedShell.portFile } : {}),
+      ...(zdotdirShim ? { [OHOS_TERMINAL_ZDOTDIR_ENV_KEY]: zdotdirShim } : {}),
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
   dependencies.logger.info(
-    "[ohos-terminal] broker started pid=" + String(child.pid) + " node=" + nodePath,
+    "[ohos-terminal] broker started pid=" +
+      String(child.pid) +
+      " node=" +
+      nodePath +
+      " zdotdir=" +
+      (zdotdirShim ?? "(none)"),
   );
   child.stderr.on("data", (chunk: Buffer) => {
     dependencies.logger.warn("[ohos-terminal] broker stderr: " + chunk.toString().trim());
