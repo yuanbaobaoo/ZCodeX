@@ -14,7 +14,6 @@ import fs from '@ohos.file.fs';
 import ConfigurationConstant from '@ohos.app.ability.ConfigurationConstant';
 
 import { WebAbility } from 'web_engine';
-import { ComputerControlService } from 'cua';
 
 const TAG: string = 'EntryAbility';
 
@@ -62,6 +61,15 @@ function applyWindowThemeFromBridge(context: Context): void {
   }
 }
 
+// 自检只能由持有文件桥的 :cua 进程执行，这里只从宿主 want 取出参数原样转交（spec 06）。
+function readSelfTestKind(want: Want): string | undefined {
+  const raw = want.parameters?.['zcode.selftest'];
+  if (typeof raw === 'string' && raw.length > 0) {
+    return raw;
+  }
+  return undefined;
+}
+
 export default class EntryAbility extends WebAbility {
   private fullDiskRequestTimer: number = -1;
   private windowThemeWatcher: fs.Watcher | undefined = undefined;
@@ -79,58 +87,10 @@ export default class EntryAbility extends WebAbility {
     super.onCreate(want, launchParam);
     this.startWindowThemeWatcher();
     applyWindowThemeFromBridge(this.context);
-    // CUA 独立 Helper（impl-06）：桥/指针归 :cua 进程；主进程只负责启动和按需唤醒它。
-    this.startCuaHelper();
+    // CUA 独立 Helper（spec 06）：桥/指针归 :cua 进程，主进程只负责启动、唤醒并透传自检参数。
+    const selfTest: string | undefined = readSelfTestKind(want);
+    this.startCuaHelper(selfTest);
     this.startCuaRequestWatcher();
-    // 自检钩子（impl-06 排查）：`aa start ... --ps zcode.selftest capture|launch:<bundle>`。
-    // 无该参数时零副作用；有它时把"取屏 / 拉起"的每一步打到 hilog，供宿主侧免模型取证。
-    this.runSelfTestIfRequested(want);
-  }
-
-  private runSelfTestIfRequested(want: Want): void {
-    const raw = want.parameters?.['zcode.selftest'];
-    if (typeof raw !== 'string' || raw.length === 0) {
-      return;
-    }
-    const service = ComputerControlService.getInstance();
-    hilog.info(0x0000, TAG, 'selftest requested: %{public}s', raw);
-    if (raw === 'perm') {
-      // onCreate 阶段 ability 尚未前台，user_grant 弹窗会被系统忽略；延迟到窗口就绪后再请求。
-      setTimeout((): void => {
-        service.runPermissionSelfTest().catch((err: Error) => {
-          hilog.error(0x0000, TAG, 'selftest perm threw: %{public}s', err.message ?? String(err));
-        });
-      }, 4000);
-      return;
-    }
-    if (raw === 'control') {
-      setTimeout((): void => {
-        service.runControlPermissionSelfTest().catch((err: Error) => {
-          hilog.error(0x0000, TAG, 'selftest control threw: %{public}s', err.message ?? String(err));
-        });
-      }, 4000);
-      return;
-    }
-    if (raw === 'record') {
-      service.runRecordSelfTest().catch((err: Error) => {
-        hilog.error(0x0000, TAG, 'selftest record threw: %{public}s', err.message ?? String(err));
-      });
-      return;
-    }
-    if (raw === 'screenshot') {
-      service.runScreenshotSelfTest().catch((err: Error) => {
-        hilog.error(0x0000, TAG, 'selftest screenshot threw: %{public}s', err.message ?? String(err));
-      });
-      return;
-    }
-    if (raw.startsWith('launch:')) {
-      const bundleName = raw.slice('launch:'.length);
-      service.runLaunchSelfTest(bundleName).catch((err: Error) => {
-        hilog.error(0x0000, TAG, 'selftest launch threw: %{public}s', err.message ?? String(err));
-      });
-      return;
-    }
-    hilog.warn(0x0000, TAG, 'unknown selftest kind: %{public}s', raw);
   }
 
   private cuaStartRequestPath(): string {
@@ -167,11 +127,17 @@ export default class EntryAbility extends WebAbility {
     }
   }
 
-  private startCuaHelper(): void {
+  private startCuaHelper(selfTest?: string): void {
     const want: Want = {
       bundleName: this.context.abilityInfo.bundleName,
       abilityName: 'CuaHelperAbility',
     };
+    if (selfTest !== undefined) {
+      // 自检参数随 want 过进程：Helper 拿到后不必再读额外桥文件（spec 06）。
+      const parameters: Record<string, Object> = { 'zcode.selftest': selfTest };
+      want.parameters = parameters;
+      hilog.info(0x0000, TAG, 'forward selftest to CuaHelper: %{public}s', selfTest);
+    }
     this.context.startAbility(want).then((): void => {
       hilog.info(0x0000, TAG, 'CuaHelperAbility start requested');
     }).catch((err: BusinessError): void => {
@@ -186,7 +152,6 @@ export default class EntryAbility extends WebAbility {
       // watcher 可能已停止
     }
     this.cuaStartWatcher = undefined;
-    ComputerControlService.getInstance().dispose();
     this.stopWindowThemeWatcher();
     await this.cancelAppNotificationsOnQuit();
     await super.onDestroy();
@@ -237,9 +202,6 @@ export default class EntryAbility extends WebAbility {
       // 状态栏托盘由 Electron Tray 统一提供（impl-03 §22）。ArkTS 侧再 addToStatusBar 会
       // 覆盖端口的 tray item：图标还在，但 Tray 的 click/context menu 永远收不到（真机实证）。
       // 关闭驻留、托盘菜单、点击恢复都走 main 的 createDesktopTray。
-      // 截屏权限状态（impl-06）：只在启动日志记录；缺权限时由首次截屏的 201 分支
-      // 打开系统设置（PC 上 requestPermissionsFromUser 会秒拒，真机实证）。
-      ComputerControlService.getInstance().checkScreenCapturePermission();
     });
     this.startFullDiskRequestPoll();
   }

@@ -47,8 +47,8 @@ Agent 侧的调用链（与上游同构）：`mcp__node_repl__js` → node_repl 
 | 位置                                       | 角色                                                                   |
 | ------------------------------------------ | ---------------------------------------------------------------------- |
 | `packages/desktop/ohos/cua/`（HAR）        | 执行端：文件桥、截图、输入、窗口布局。只依赖系统 Kit 与自身资源        |
-| `entry/ets/cuahelper/CuaHelperAbility.ets` | `:cua` 进程宿主，`process: ":cua"`；只做初始化与销毁，窗口创建后最小化 |
-| `entry/ets/entryability/EntryAbility.ets`  | 消费 `start.request` 拉起 Helper；不创建 `ComputerControlService`      |
+| `entry/ets/cuahelper/CuaHelperAbility.ets` | `:cua` 进程宿主，`process: ":cua"`；`init` 完成后执行宿主请求的自检，窗口创建后最小化 |
+| `entry/ets/entryability/EntryAbility.ets`  | 消费 `start.request` 拉起 Helper；把宿主 want 的 `zcode.selftest` 透传给 Helper；不创建 `ComputerControlService` |
 | `packages/zcode-cua/ohos-computer-use.js`  | Node 侧工具编排（工具名 → 桥命令 → 结果整形）                          |
 
 CUA HAR 的边界：不 import `EntryAbility`、workspace、项目/会话 UI、Electron renderer；权限、ability、process 声明仍留在 entry 的 `module.json5`。
@@ -221,7 +221,7 @@ CUA 的每一层都经由 `mcp__node_repl__js`；该工具缺席时，技能加�
 | `~/.zcode/cli/rollout/model-io-<sessionId>.jsonl`（开发态在 `cli/debug/`）          | 唯一能证明「模型发了什么」      | 区分模型能力问题与 harness 丢参                                         |
 | MCP 面板                                                                            | 服务器连接状态                  | 面板与故障排查走独立进程；面板绿 ≠ 会话工具面有                         |
 | `devecocli log --bundle-name io.github.yuanbaobaoo.zcodex.dev --from 2m`            | 应用 hilog（含 main/host 转发） | 需 `DEVECO_CLI_CLT_PATH`；否则报 "DevEco Studio installation not found" |
-| `aa start … --ps zcode.selftest perm\|control\|screenshot\|record\|launch:<bundle>` | 免模型自检                      | 先 `aa force-stop`，否则不触发 onCreate                                 |
+| `aa start … --ps zcode.selftest perm\|control\|screenshot\|record\|launch:<bundle>` | 免模型自检                      | 先 `aa force-stop`，否则不触发 onCreate；自检跑在 `:cua` 进程            |
 | 应用内 Bash（让 Agent 执行）                                                        | 读应用命名空间 `~/.zcode/...`   | shell 域读不到应用命名空间；反之亦然                                    |
 
 ### 12.3 复现与自检命令
@@ -236,8 +236,17 @@ hdc-direct shell "ps -ef | grep ':cua' | grep -v grep"
 # 免模型自检（先 force-stop）
 hdc-direct shell "aa force-stop io.github.yuanbaobaoo.zcodex.dev"
 hdc-direct shell "aa start -a EntryAbility -b io.github.yuanbaobaoo.zcodex.dev --ps zcode.selftest screenshot"
-devecocli log --bundle-name io.github.yuanbaobaoo.zcodex.dev --from 1m | grep -E "screenshot ok|record stopped|launch dispatched|bridge ready"
+devecocli log --bundle-name io.github.yuanbaobaoo.zcodex.dev --from 1m | grep -E "selftest|bridge ready"
 ```
+
+自检参数的落点与顺序：
+
+- `EntryAbility.onCreate` 只读 `want.parameters['zcode.selftest']`，拉起 `CuaHelperAbility` 时作为 want 参数透传；无该参数则不带 `parameters`，启动与其他入口一致。
+- `:cua` 进程的 `CuaHelperAbility.onCreate` 先 `ComputerControlService.init(context)`（建 `bridgeDir`、写 `token.json`、起 1s 轮询），`.then` 之后才执行自检——自检与生产命令同进程、同初始化状态。
+- `perm` / `control` 延后 4s：`onCreate` 阶段 ability 未前台，权限弹窗会被系统忽略。
+- 未知 kind 只打一条 `unknown selftest kind` warn，不做其他动作。
+- 取证看三处 hilog：`EntryAbility` 的 `forward selftest to CuaHelper`、`CuaHelperAbility` 的 `onCreate` / `selftest requested`、`ComputerControl` 的 `bridge ready` 与 `selftest screenshot|record|launch` 结果。
+- `launch:<bundle>` 只带包名，先按 launcher 入口（`action=home` + `entity.system.home`）拉起，目标无该入口时报 `16000019 No matching ability is found.`；再回退显式 `EntryAbility`，目标无该 ability 时报 `16000001 The specified ability does not exist.`。`com.huawei.hmos.settings` 既无 launcher 入口也无 `EntryAbility`，bundle-only 自检对它即落在这两条拒绝上；产品路径由 Node 侧 `packages/zcode-cua/ohos-computer-use.js` 的 `CURATED_APPS` 显式传 `com.huawei.hmos.settings.MainAbility`。带 launcher 入口的目标打出 `launch dispatched` 并返回 `selftest launch ok`；目标是调用方自身时 launcher want 报 `16000078 Multi-instance is not supported.`，回退 `EntryAbility` 打出 `launch dispatched via fallback ability` 并返回 `selftest launch ok`。
 
 ### 12.4 排查经验
 
