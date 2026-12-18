@@ -1,8 +1,8 @@
 # impl-05 显示、主题与性能
 
-> 状态：已实现 · 模拟器渲染降级、系统栏深浅跟随、真机渲染基线、消息行动栏 hover 显隐
+> 状态：已实现 · 模拟器渲染降级、系统栏深浅跟随、真机渲染基线、界面语言、消息行动栏 hover 显隐
 
-本模块覆盖画面怎么出来：模拟器上的软件合成降级、系统栏颜色如何跟随应用主题、消息行动栏的 hover 显隐，以及真机渲染的实测基线与残余风险。
+本模块覆盖画面怎么出来：模拟器上的软件合成降级、系统栏颜色如何跟随应用主题、界面语言的可选范围与体积口径、消息行动栏的 hover 显隐，以及真机渲染的实测基线与残余风险。
 
 ## 模拟器检测与软件渲染降级
 
@@ -185,6 +185,12 @@ ArkTS EntryAbility.onCreate（窗口创建前，早于主窗渲染）
 4. 场景 3 全程保持最大化（devecocli 布局边界 `[0,0,3120,1955]`），使用 devecocli 点击、
    截图并复核布局 ✓；不纳入普通窗口主题切换。
 5. 文件缺失/损坏不导致入口生命周期异常；运行期损坏时保留当前系统栏模式（测试未主动破坏桥文件）。
+
+## 界面语言
+
+界面语言的可选范围由 `packages/shared/src/protocol.ts` 的 `SUPPORTED_LOCALES` 定义，共 10 门：zh-CN、en-US、ja-JP、ko-KR、es-ES、pt-BR、ru-RU、id-ID、hi-IN、tr-TR。10 门 locale 源文件在 `packages/ui/src/i18n/locales/`，由 `packages/ui/src/i18n/localeMessages.ts` 静态 import，随 renderer bundle 一起进 HAP——`packages/desktop/scripts/build-ohos.ts` 把 `packages/desktop/out/` 拷进 `web_engine/src/main/resources/resfile/resources/app/out/`，locale 因此计入 HAP 体积。locale 文件的行数豁免在 `.oxlintrc.json`：`{ "files": ["**/i18n/locales/*.ts"], "rules": { "max-lines": "off" } }`。
+
+「跟随系统」的取值走 `getSystemLanguageTag` 能力位：main 读 `app.getPreferredSystemLanguages?.()[0] ?? app.getLocale()`，renderer 读 `?.() ?? navigator.language`。鸿蒙上这两处的取值未实测（见 [plan-01](../plan/plan-01-待实施与路线图.md) §6）。
 
 ## 真机渲染性能基线
 

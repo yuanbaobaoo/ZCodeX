@@ -89,7 +89,7 @@ host 启动时对 `process.env` 做以下注入，agent 与其 Bash 子进程继
 | `bin/hdc`        | 导出同一个 `HDC_KEY_DIR` 后 `exec <桥目录>/hdc-direct "$@"`                                                                                            |
 | `bin/devecocli`  | 在 PATH 上找到真实的 devecocli（跳过桥目录自身），把 CLT 变量指向镜像根后执行                                                                          |
 | `hdc/`           | hdc-direct 的密钥与设备记录（`hdckey`、`hdckey.pub`、`hdc-direct-targets.json`）                                                                       |
-| `devecocli-clt/` | 真实 CLT 的镜像根：`node`/`ohpm`/`hvigor` 的被校验文件真实物化，`toolchains/hdc` 转发到随包客户端                                                |
+| `devecocli-clt/` | 真实 CLT 的镜像根：`node`/`ohpm`/`hvigor` 的被校验文件真实物化，`toolchains/hdc` 转发到随包客户端                                                      |
 
 `bin/hdc` 与 `bin/hdc-direct` 同门禁：随包客户端不可用时两者都不生成，Agent 看到的
 `hdc` 就是用户环境的那个。
@@ -118,16 +118,16 @@ devecocli 1.3.10 只认 `COMMAND_LINE_TOOL_PATH`（`DEVECO_CLI_CLT_PATH` 在设�
 `codelinter` / `version.txt` 不校验，`java` 只在 `includeJava=true` 时校验（设备分支不校验），
 没有任何环境变量或参数能跳过校验。因此镜像里这 5 条路径必须是真实对象：
 
-| 位置                                                           | 形态                                                                                       |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `node`、`node/bin`、`ohpm`、`ohpm/bin`、`hvigor`、`hvigor/bin` | 真实目录（链接会让 realpath 落回真实 CLT）                                                 |
-| `node/bin/node`                                                | 包装脚本：`exec <真实 CLT>/node/bin/node "$@"`（可执行）                                  |
-| `ohpm/bin/pm-cli.js`、`hvigor/bin/hvigorw.js`                  | 与真实 CLT 逐字节相同的拷贝                                                                |
+| 位置                                                           | 形态                                                                                                                                                               |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `node`、`node/bin`、`ohpm`、`ohpm/bin`、`hvigor`、`hvigor/bin` | 真实目录（链接会让 realpath 落回真实 CLT）                                                                                                                         |
+| `node/bin/node`                                                | 包装脚本：`exec <真实 CLT>/node/bin/node "$@"`（可执行）                                                                                                           |
+| `ohpm/bin/pm-cli.js`、`hvigor/bin/hvigorw.js`                  | 与真实 CLT 逐字节相同的拷贝                                                                                                                                        |
 | 上述目录里的其余条目                                           | 指向真实 CLT 的符号链接（`ohpm/lib`、`ohpm/node_modules`、`node/lib`、`node/include`、`node/share`、`node/bin/npm`、`hvigor/hvigor`、`hvigor/hvigor-ohos-plugin`） |
-| 顶层其余条目（本机为 `ace-server`、`clangd`、`codelinter`）    | 指向真实 CLT 的符号链接                                                                    |
-| `sdk` → `default` → `openharmony` → `toolchains`               | 真实目录（devecocli 会 realpath，用链接会落回真实 CLT 的 toolchains）                      |
-| 每一层里除下一跳以外的条目                                     | 指向真实 CLT 的符号链接（含 `sdk/default/sdk-pkg.json`、`toolchains/oh-uni-package.json`） |
-| `toolchains/hdc`                                               | 转发器：`exec <桥目录>/hdc-direct "$@"`                                                    |
+| 顶层其余条目（本机为 `ace-server`、`clangd`、`codelinter`）    | 指向真实 CLT 的符号链接                                                                                                                                            |
+| `sdk` → `default` → `openharmony` → `toolchains`               | 真实目录（devecocli 会 realpath，用链接会落回真实 CLT 的 toolchains）                                                                                              |
+| 每一层里除下一跳以外的条目                                     | 指向真实 CLT 的符号链接（含 `sdk/default/sdk-pkg.json`、`toolchains/oh-uni-package.json`）                                                                         |
+| `toolchains/hdc`                                               | 转发器：`exec <桥目录>/hdc-direct "$@"`                                                                                                                            |
 
 - 物化范围只到被校验的三个文件：整棵拷贝是 610 MB（真实 `node` 219 MB、`ohpm` 107 MB、
   `hvigor` 284 MB），物化后新增的拷贝约 1.2 MB（`hvigorw.js` 1.18 MB + `pm-cli.js` 47 B）。
@@ -147,11 +147,11 @@ devecocli 1.3.10 只认 `COMMAND_LINE_TOOL_PATH`（`DEVECO_CLI_CLT_PATH` 在设�
 devecocli 不读 PATH：它只从 `COMMAND_LINE_TOOL_PATH` 推导 `<clt>/sdk/default/openharmony/toolchains/hdc`，
 不读 `DEVECO_CLI_CLT_PATH`。CLT 根的形状直接决定设备命令能不能用（HAD-W32 / HarmonyOS 7 / API 26）：
 
-| `COMMAND_LINE_TOOL_PATH` 指向          | `devecocli device list` 结果                                                 |
-| -------------------------------------- | ---------------------------------------------------------------------------- |
-| 真实 CLT 根                            | `No active devices.`（官方 hdc 是 client/server，沙箱起不了 server）         |
-| 只有版本号的骨架根                     | `COMMAND_LINE_TOOL_PATH is invalid: … missing required: node, ohpm, hvigor.` |
-| 镜像根（被校验文件物化 + 转发器 hdc）  | 设备命令走随包客户端（验收场景 3）                                           |
+| `COMMAND_LINE_TOOL_PATH` 指向         | `devecocli device list` 结果                                                 |
+| ------------------------------------- | ---------------------------------------------------------------------------- |
+| 真实 CLT 根                           | `No active devices.`（官方 hdc 是 client/server，沙箱起不了 server）         |
+| 只有版本号的骨架根                    | `COMMAND_LINE_TOOL_PATH is invalid: … missing required: node, ohpm, hvigor.` |
+| 镜像根（被校验文件物化 + 转发器 hdc） | 设备命令走随包客户端（验收场景 3）                                           |
 
 所以 `bin/devecocli` 对**所有**子命令都把 `COMMAND_LINE_TOOL_PATH` 与 `DEVECO_CLI_CLT_PATH`
 指向镜像根：镜像根与真实 CLT 同步，`build/create/signature/auth/log/device/ui` 都在真实 CLT 的
@@ -239,7 +239,7 @@ daemon 在公钥已受信任时，提交公钥后**直接返回 `AUTH_OK`（4）
 | 安装成功但启动失败                                                           | bundle/ability 写错或签名不符                                    | `bm dump -n <bundle>` 核对；`aa start` 看返回码                       |
 | `devecocli device list` 报 `No active devices.`                              | 命令没走桥目录启动器（绝对路径调了真 devecocli）                 | `command -v devecocli` 确认命中 `~/.zcode/bridge/bin`；确认镜像根存在 |
 | `COMMAND_LINE_TOOL_PATH is invalid: … missing required: node, ohpm, hvigor.` | CLT 变量指向非 CLT 根（例如只含版本号的目录）                    | 清掉该变量走启动器；或让 `DEVECO_CLI_CLT_PATH` 指向真实 CLT           |
-| `Unsafe toolchain path: node resolves outside the toolchain root`           | 镜像根与当前真实 CLT 不匹配（真实 CLT 升级后未重建）或镜像未生成 | 重启应用重建镜像；排障用 `ZCODE_OHOS_DEVECOCLI_REAL_CLT=1` 回退        |
+| `Unsafe toolchain path: node resolves outside the toolchain root`            | 镜像根与当前真实 CLT 不匹配（真实 CLT 升级后未重建）或镜像未生成 | 重启应用重建镜像；排障用 `ZCODE_OHOS_DEVECOCLI_REAL_CLT=1` 回退       |
 | 终端裸 `hdc` 列不出设备                                                      | 垫片未生成（沙箱目录不可写、开关关闭），终端 PATH 里没有桥目录   | 看 main 日志 `zdotdir=`；临时用桥目录 `hdc` 绝对路径                  |
 
 ## 验收场景

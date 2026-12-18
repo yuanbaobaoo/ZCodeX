@@ -44,12 +44,12 @@ Agent 侧的调用链（与上游同构）：`mcp__node_repl__js` → node_repl 
 
 ### 2.1 模块与进程
 
-| 位置                                       | 角色                                                                   |
-| ------------------------------------------ | ---------------------------------------------------------------------- |
-| `packages/desktop/ohos/cua/`（HAR）        | 执行端：文件桥、截图、输入、窗口布局。只依赖系统 Kit 与自身资源        |
-| `entry/ets/cuahelper/CuaHelperAbility.ets` | `:cua` 进程宿主，`process: ":cua"`；`init` 完成后执行宿主请求的自检，窗口创建后最小化 |
+| 位置                                       | 角色                                                                                                             |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `packages/desktop/ohos/cua/`（HAR）        | 执行端：文件桥、截图、输入、窗口布局。只依赖系统 Kit 与自身资源                                                  |
+| `entry/ets/cuahelper/CuaHelperAbility.ets` | `:cua` 进程宿主，`process: ":cua"`；`init` 完成后执行宿主请求的自检，窗口创建后最小化                            |
 | `entry/ets/entryability/EntryAbility.ets`  | 消费 `start.request` 拉起 Helper；把宿主 want 的 `zcode.selftest` 透传给 Helper；不创建 `ComputerControlService` |
-| `packages/zcode-cua/ohos-computer-use.js`  | Node 侧工具编排（工具名 → 桥命令 → 结果整形）                          |
+| `packages/zcode-cua/ohos-computer-use.js`  | Node 侧工具编排（工具名 → 桥命令 → 结果整形）                                                                    |
 
 CUA HAR 的边界：不 import `EntryAbility`、workspace、项目/会话 UI、Electron renderer；权限、ability、process 声明仍留在 entry 的 `module.json5`。
 
@@ -96,10 +96,10 @@ P1 用「单应用前台」逼近 mac / win 上的 PiP 隔离：
 
 ## 5 截图与录屏
 
-| 能力 | 做法                                                                                                                                                                                                                                                                    | 实测                                                               |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| 能力 | 做法                                                                                                                                                                                             | 实测                                                               |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
 | 截图 | `@ohos.screenshot.capture({ displayId: 0 })` → `PixelMap` → 缩到 1280 宽、JPEG quality 60 → 落 `computer-control/shots/` → ack 返回路径；runtime 读文件转 base64，`provider: "arkts-screenshot"` | 3120×2080 原图缩到 1280 宽后单帧约 100KB；失败如实报 `unavailable` |
-| 录屏 | `record_start`（fps 1–5，maxFrames 默认 300）让 ArkTS 定时截图落 `computer-control/recordings/<id>/frame-*.jpg`；`record_stop` 返回 `{ id, frames, bytes, dir }`                                                                                                        | 当前唯一三方可用、又不需要生物识别的录屏实现                       |
+| 录屏 | `record_start`（fps 1–5，maxFrames 默认 300）让 ArkTS 定时截图落 `computer-control/recordings/<id>/frame-*.jpg`；`record_stop` 返回 `{ id, frames, bytes, dir }`                                 | 当前唯一三方可用、又不需要生物识别的录屏实现                       |
 
 - **坐标换算**：模型读的是缩图坐标，`exec` 带 `coordSpace:"image"` 时 ArkTS 按 `display_width / width` 还原到显示坐标；不传则按显示坐标处理。
 - **不降级到 native / hdcd**：截图失败就报 `unavailable`，由设置页引导授权。
@@ -118,15 +118,15 @@ P1 用「单应用前台」逼近 mac / win 上的 PiP 隔离：
 
 沿用上游 CUA 的工具与语义：`request_access`、`stop_computer_control`、`list_apps`、`list_windows`、`get_app_state`、`left_click`、`left_click_drag`、`scroll`、`type`、`paste`、`key`、`perform_action`、`set_value`、`select_text`，加上 OHOS 接入的 `record_start` / `record_stop`。
 
-| 规则                     | 做法                                                                                                                                                   | 为什么                                                                                                                                   |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `app_ref` 才是 SDK 字段  | 解析顺序 `app_ref` → `app` / `app_id` / `target_app`；`{name}` 走内置别名（default browser / browser / 浏览器 → `com.huawei.hmos.browser`）            | 只读 `app` 系列会丢失 `app_ref`，`get_app_state` 落在伪桌面                                                                              |
+| 规则                     | 做法                                                                                                                                                                  | 为什么                                                                                                                                        |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app_ref` 才是 SDK 字段  | 解析顺序 `app_ref` → `app` / `app_id` / `target_app`；`{name}` 走内置别名（default browser / browser / 浏览器 → `com.huawei.hmos.browser`）                           | 只读 `app` 系列会丢失 `app_ref`，`get_app_state` 落在伪桌面                                                                                   |
 | 拉起用 launcher want     | `{bundleName, action:"ohos.want.action.home", entities:["entity.system.home"]}`，失败再回退显式 `EntryAbility`；系统设置直接传 `com.huawei.hmos.settings.MainAbility` | 真机实证：浏览器用显式 `EntryAbility` 报 ability not found；系统设置没有 launcher want 入口，bundle-only 报 16000019，显式 MainAbility 可拉起 |
-| 不枚举应用               | `list_apps` 返回伪桌面加内置候选（浏览器 / Chromium / 设置 / 文件 / 记事本 / 计算器），并明示"非完整列表"                                              | 公开 SDK 没有 bundle 列表 API：`getAllBundleInfo` 不存在，`getVisibleWindowInfo` 要 `VISIBLE_WINDOW_INFO`（201）。宁可给候选，不编造应用 |
-| 文本输入默认走剪贴板     | `type` 与 `paste` 都落 `paste` op（pasteboard + KEYCODE_PASTE，Ctrl+V 兜底），ASCII 也一样                                                             | KeyCode 注入会被输入法截获：真机实证地址栏只落下 `wwwbai`、候选 `bai'du'com`。只有显式 `strategy:"event"` 才逐字符发 KeyCode             |
-| 键名兼容 mac 写法        | `Control_L` / `Shift_L` / `Alt_L` / `Meta_L` / `Cmd_L` 归一成 `ctrl_left` / `shift_left` / `alt_left` / `meta_left`；`Return` / `Esc` / `Del` 同样归一 | 模型习惯 mac 命名                                                                                                                        |
-| 没有 AX 也返回可动作状态 | `get_app_state` 恒返回 visual mode 加截图，附带 `display`、`windows`（窗口矩形）与 `target_window`                                                     | 缺 elements / window 时客户端会把结果拒掉；`getApp()` 不能因此失败                                                                       |
-| 状态给真实值             | `bridge_alive` 读 token / status 文件；`screen_recording` 用最近一次截图结果；截图结果补 `width` / `height`                                            | 面板上的状态要能对上现实                                                                                                                 |
+| 不枚举应用               | `list_apps` 返回伪桌面加内置候选（浏览器 / Chromium / 设置 / 文件 / 记事本 / 计算器），并明示"非完整列表"                                                             | 公开 SDK 没有 bundle 列表 API：`getAllBundleInfo` 不存在，`getVisibleWindowInfo` 要 `VISIBLE_WINDOW_INFO`（201）。宁可给候选，不编造应用      |
+| 文本输入默认走剪贴板     | `type` 与 `paste` 都落 `paste` op（pasteboard + KEYCODE_PASTE，Ctrl+V 兜底），ASCII 也一样                                                                            | KeyCode 注入会被输入法截获：真机实证地址栏只落下 `wwwbai`、候选 `bai'du'com`。只有显式 `strategy:"event"` 才逐字符发 KeyCode                  |
+| 键名兼容 mac 写法        | `Control_L` / `Shift_L` / `Alt_L` / `Meta_L` / `Cmd_L` 归一成 `ctrl_left` / `shift_left` / `alt_left` / `meta_left`；`Return` / `Esc` / `Del` 同样归一                | 模型习惯 mac 命名                                                                                                                             |
+| 没有 AX 也返回可动作状态 | `get_app_state` 恒返回 visual mode 加截图，附带 `display`、`windows`（窗口矩形）与 `target_window`                                                                    | 缺 elements / window 时客户端会把结果拒掉；`getApp()` 不能因此失败                                                                            |
+| 状态给真实值             | `bridge_alive` 读 token / status 文件；`screen_recording` 用最近一次截图结果；截图结果补 `width` / `height`                                                           | 面板上的状态要能对上现实                                                                                                                      |
 
 **发布时注意**：CUA 的工具面由 `node-repl-host` 插件的 `dist/mcp/server.js` 携带（`@zcode/zcode-cua` 构建时被打进这个 bundle）。只改 `packages/zcode-cua` 不会进 HAP，必须同时重建 `@zcode/node-repl-host`。设备插件缓存按 `dist/build-identity.json` 比较：该文件记录 `cuaHelperBuildId` 和 `server.js` 的 SHA-256，内容变化就重新 seed；只改 CUA 代码、不 bump 版本号也会生效。发布版本号仍按发布规则更新。
 
@@ -149,15 +149,15 @@ Agent stop / reset
 
 ## 9 失败模式
 
-| 症状                                 | 原因                                       | 处理                                                               |
-| ------------------------------------ | ------------------------------------------ | ------------------------------------------------------------------ |
-| 工具返回 `not_authorized`            | 辅助操作或截屏没授予；注入返回 201         | 设置页「去开启」→ 系统设置页                                       |
-| `unavailable`（截图）                | 权限被撤销，或截屏 API 失败                | 看 `checkScreenCapturePermission` 日志与权限状态                   |
-| 开关锁定、点「去开启」跳到应用信息页 | 缺截屏（正常分流）                         | 在应用信息页同时打开「截屏」与「辅助操作」                         |
-| 点击没反应                           | 坐标基于上一轮布局，或目标窗口失焦         | 先 `get_app_state` 重新取布局                                      |
-| 拉起无效                             | bundle / ability 不匹配                    | 用 `launch` 校验 bundle，必要时回退 launcher want                  |
-| `helper_unavailable`                 | 桥 token 缺失，或 `:cua` 没起来            | 重启应用；确认 `CuaHelperAbility onCreate` / `bridge ready`        |
-| 录屏 0 帧                            | 截屏失败或权限被撤销                       | 先验证单张截图                                                     |
+| 症状                                 | 原因                               | 处理                                                        |
+| ------------------------------------ | ---------------------------------- | ----------------------------------------------------------- |
+| 工具返回 `not_authorized`            | 辅助操作或截屏没授予；注入返回 201 | 设置页「去开启」→ 系统设置页                                |
+| `unavailable`（截图）                | 权限被撤销，或截屏 API 失败        | 看 `checkScreenCapturePermission` 日志与权限状态            |
+| 开关锁定、点「去开启」跳到应用信息页 | 缺截屏（正常分流）                 | 在应用信息页同时打开「截屏」与「辅助操作」                  |
+| 点击没反应                           | 坐标基于上一轮布局，或目标窗口失焦 | 先 `get_app_state` 重新取布局                               |
+| 拉起无效                             | bundle / ability 不匹配            | 用 `launch` 校验 bundle，必要时回退 launcher want           |
+| `helper_unavailable`                 | 桥 token 缺失，或 `:cua` 没起来    | 重启应用；确认 `CuaHelperAbility onCreate` / `bridge ready` |
+| 录屏 0 帧                            | 截屏失败或权限被撤销               | 先验证单张截图                                              |
 
 ## 10 安全边界
 
@@ -221,7 +221,7 @@ CUA 的每一层都经由 `mcp__node_repl__js`；该工具缺席时，技能加�
 | `~/.zcode/cli/rollout/model-io-<sessionId>.jsonl`（开发态在 `cli/debug/`）          | 唯一能证明「模型发了什么」      | 区分模型能力问题与 harness 丢参                                         |
 | MCP 面板                                                                            | 服务器连接状态                  | 面板与故障排查走独立进程；面板绿 ≠ 会话工具面有                         |
 | `devecocli log --bundle-name io.github.yuanbaobaoo.zcodex.dev --from 2m`            | 应用 hilog（含 main/host 转发） | 需 `DEVECO_CLI_CLT_PATH`；否则报 "DevEco Studio installation not found" |
-| `aa start … --ps zcode.selftest perm\|control\|screenshot\|record\|launch:<bundle>` | 免模型自检                      | 先 `aa force-stop`，否则不触发 onCreate；自检跑在 `:cua` 进程            |
+| `aa start … --ps zcode.selftest perm\|control\|screenshot\|record\|launch:<bundle>` | 免模型自检                      | 先 `aa force-stop`，否则不触发 onCreate；自检跑在 `:cua` 进程           |
 | 应用内 Bash（让 Agent 执行）                                                        | 读应用命名空间 `~/.zcode/...`   | shell 域读不到应用命名空间；反之亦然                                    |
 
 ### 12.3 复现与自检命令

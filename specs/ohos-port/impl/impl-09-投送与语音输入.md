@@ -41,7 +41,7 @@
 
 ### 1.1 与上游「用 ZCode 打开文件」入口的关系
 
-`useComposerAttachments`（`packages/ui/src/v4/composer/useComposerAttachments.ts`）里同时存在两条外部文件入口：投送的 `addExternalFilesAsAttachments` 与上游「用 ZCode 打开文件」的 `onOpenAttachmentPaths` 订阅，两条入口互不覆盖、都汇入同一条上传管线。鸿蒙上 `onOpenAttachmentPaths` 不新增入口（`open-file` 按 Electron 文档是 macOS 专属事件，鸿蒙上是否触发未实测；启动参数与 `second-instance` 两条入口是否带文件路径待真机确认，见 [plan-01](../plan/plan-01-待实施与路线图.md)），外部文件进会话走投送。
+`useComposerAttachments`（`packages/ui/src/v4/composer/useComposerAttachments.ts`）里同时存在两条外部文件入口：投送的 `addExternalFilesAsAttachments` 与上游「用 ZCode 打开文件」的 `onOpenAttachmentPaths` 订阅，两条入口互不覆盖、都汇入同一条上传管线。鸿蒙上 `onOpenAttachmentPaths` 不新增入口（`open-file` 按 Electron 文档是 macOS 专属事件，鸿蒙上是否触发未实测；启动参数与 `second-instance` 两条入口是否带文件路径待真机确认，见 [plan-01](../plan/plan-01-待实施与路线图.md)），外部文件进会话走投送。ArkTS 侧的接入口在 `packages/desktop/ohos/entry/src/main/module.json5` 的 `EntryAbility.skills`：声明了 `ohos.want.action.viewData`（第一条 `entities` 是 `entity.system.home` + `entity.system.browsable`、`uris: []`；第二条只带 `entity.system.browsable`、`uris` 是 `zcode` scheme 的 OAuth 回调深链）。ArkTS 侧没有 viewData Want 的 URI 授权与附件路由实现，main 侧的 `onOpenAttachmentPaths` 只由 `open-file`、启动参数、`second-instance` 三条上游入口驱动（能力位在 preload 暴露），所以系统按文件关联拉起应用时，文件不会自动变成附件。
 
 ### 2 边界与降级（产品规则）
 
