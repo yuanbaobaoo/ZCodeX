@@ -1,6 +1,6 @@
 # impl-08 开发包与数据根
 
-> 状态：已实现 · dev 包身份（包名/label/签名/产物名）与独立数据根 `~/.zcode-dev`
+> 状态：已实现 · dev 包身份（包名/label/签名/产物名）与独立数据根 `<sandboxBase>/.zcode-dev`
 
 开发包（`pnpm ohos:run` 装机）要在同一台设备上与正式包共存，必须同时隔离**身份**与**数据**：身份决定系统里算几个应用，数据根决定会话、凭据和日志写到哪里。
 
@@ -8,7 +8,7 @@
 
 `pnpm ohos:run` 装机用的**开发包**与 `pnpm ohos:bundle` 打出的**正式包**必须有可区分的身份，并能在同一台设备上共存；正式包的身份、签名与产物名保持不变。
 
-> 范围：本改造隔离**包名与显示名（label）**；数据根另见 [开发包数据根](#开发包数据根)（dev 包 `~/.zcode-dev`、正式包 `~/.zcode`）。
+> 范围：本改造隔离**包名与显示名（label）**；数据根另见 [开发包数据根](#开发包数据根)（dev 包 `<sandboxBase>/.zcode-dev`、正式包 `<sandboxBase>/.zcode`，`<sandboxBase>` = 应用沙箱 `/data/storage/el2/base/files`）。
 
 ### 背景
 
@@ -39,7 +39,7 @@ dev 装机与正式包必须能在同一台设备上共存。共用 `bundleName`
 | 2   | 正式包身份只有一个来源：`AppScope/app.template.json5`（和 [impl-11](impl-11-平台适配治理与不变量.md) 的不变量一致）。开发包身份从同一个模板**派生**成 `<release bundleName>.dev`，不另写包名字面量              |
 | 3   | label 资源成对存在，并且要同名同步：`app_name` / `app_name_dev`（AppScope，管设置页）与 `EntryAbility_label` / `EntryAbility_label_dev`（entry 模块，管桌面）                                                   |
 | 4   | 两个包名都以 `io.github.yuanbaobaoo.` 开头、正式名是开发名的前缀，所以**不能用 `includes` 判断装没装**，设备探测必须按完整包名精确匹配                                                                          |
-| 5   | 开发包数据根 `~/.zcode-dev`、正式包 `~/.zcode`，互不覆盖（[开发包数据根](#开发包数据根)）；不做数据迁移或同步                                                                                                   |
+| 5   | 开发包数据根 `<sandboxBase>/.zcode-dev`、正式包 `<sandboxBase>/.zcode`，互不覆盖（[开发包数据根](#开发包数据根)）；不做数据迁移或同步                                                                           |
 
 ### 构建侧：product + target
 
@@ -64,7 +64,7 @@ dev 装机与正式包必须能在同一台设备上共存。共用 `bundleName`
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 只维护 dev 一套签名      | 材料在 `~/.ohos/config/dev_<工程目录名>_<hash>=.{cer,p12,p7b}`，由 devecocli 生成。正式 HAP 一律按未签名产出，签名由使用者自己处理，本仓库既不维护也不校验                                                                                                           |
 | 生成签名前的包名临时改写 | `devecocli signature generate --product dev` 读的是 `AppScope/app.json5` 的 bundleName，不认 product 级覆盖。所以生成前把 `app.json5` 的 bundleName **临时**替换为开发包名，结束后无条件还原；万一中断留下残局，下一次 `ensureOhosAppJson5` 会从模板重生成，自动修好 |
-| 什么时候才调 devecocli   | 前置条件：devecocli 已登录、实名、有团队、至少一台设备（AGC 云设备或 hdc 连接）。`ohos:sign --signing dev` 只检查 `dev_*.p7b`，只有材料缺失、包名不符、profile 过期、已连接设备的 UDID 未覆盖时才去调。其它签名组只做存在性校验，不访问 AGC                       |
+| 什么时候才调 devecocli   | 前置条件：devecocli 已登录、实名、有团队、至少一台设备（AGC 云设备或 hdc 连接）。`ohos:sign --signing dev` 只检查 `dev_*.p7b`，只有材料缺失、包名不符、profile 过期、已连接设备的 UDID 未覆盖时才去调。其它签名组只做存在性校验，不访问 AGC                          |
 | 强制重签                 | `--resign`（权限或 ACL 改过、profile 异常时用）                                                                                                                                                                                                                      |
 
 #### 构建流程（ohos:run）
@@ -91,8 +91,8 @@ aa force-stop / aa start -b io.github.yuanbaobaoo.zcodex.dev
 
 HAP 模块名固定为 `zcode`：它与 bundleName 相互独立（bundleName 改名不影响模块名），同时是设备端 `bundle/zcode`、`haps/zcode/files` 路径的组成部分。设备上若已有不同模块名的同包名安装，`hdc install -r` 会报 9568267 `install entry already exist`：
 
-- 开发包：`pnpm ohos:run` 检测到模块名不一致时先卸载再重装，数据根 `~/.zcode-dev` 保留；
-- 正式包：先 `hdc uninstall io.github.yuanbaobaoo.zcodex` 再装新 HAP，数据根 `~/.zcode` 保留。
+- 开发包：`pnpm ohos:run` 检测到模块名不一致时先卸载再重装，数据根 `<sandboxBase>/.zcode-dev` 保留；
+- 正式包：先 `hdc uninstall io.github.yuanbaobaoo.zcodex` 再装新 HAP，数据根 `<sandboxBase>/.zcode` 保留。
 
 ### 验收
 
@@ -106,12 +106,12 @@ HAP 模块名固定为 `zcode`：它与 bundleName 相互独立（bundleName 改
 | OHOS-DEV-06 | 本机 build-profile 缺 dev 条目         | `ohos:run` 自动补齐后构建成功；不覆盖已有 signingConfig                                                                  |
 | OHOS-DEV-07 | 生成 dev 签名被中断                    | 下次 dev/bundle 构建从模板重生成 app.json5，不残留开发包名                                                               |
 | OHOS-DEV-08 | 未登录 devecocli / 无设备              | 给出可行动报错（登录/连接设备/`--resign`），不产出错身份包                                                               |
-| OHOS-DEV-09 | 两包读写用户数据                       | dev 包使用 `~/.zcode-dev`，正式包保持 `~/.zcode`（[开发包数据根](#开发包数据根)）                                        |
+| OHOS-DEV-09 | 两包读写用户数据                       | dev 包使用 `<sandboxBase>/.zcode-dev`，正式包保持 `<sandboxBase>/.zcode`（[开发包数据根](#开发包数据根)）                |
 | OHOS-DEV-10 | dev 包启动完成后悬停 dock / 看任务预览 | 标题保持 `ZCodeX-dev`，不回落成 `ZCodeX`                                                                                 |
 
 ### 非目标
 
-- **数据根已隔离，隔离范围是数据根本身**：开发包 `~/.zcode-dev`、正式包 `~/.zcode`，实现见 [开发包数据根](#开发包数据根)。隔离范围不含记忆目录：`packages/services/src/memory/memoryService.ts` 的 `getProjectMemoriesRoot()` 固定 `{homedir}/.zcode/cli/memories/projects`，agent 侧只读 `ZCODE_DATA_BASE_DIR`、不读 `ZCODE_DATA_ROOT_DIR`，开发包与正式包共用同一处记忆（收尾项见 [plan-01](../plan/plan-01-待实施与路线图.md)）。
+- **数据根已隔离，隔离范围是数据根本身**：开发包 `<sandboxBase>/.zcode-dev`、正式包 `<sandboxBase>/.zcode`，实现见 [开发包数据根](#开发包数据根)。隔离范围不含记忆目录：`packages/services/src/memory/memoryService.ts` 的 `getProjectMemoriesRoot()` 固定 `{homedir}/.zcode/cli/memories/projects`（鸿蒙上 `{homedir}` 是应用沙箱 base），agent 侧只读 `ZCODE_DATA_BASE_DIR`、不读 `ZCODE_DATA_ROOT_DIR`，开发包与正式包共用同一处记忆（收尾项见 [plan-01](../plan/plan-01-待实施与路线图.md)）。
 - 不为 Desktop 的源码开发/Preview 通道引入独立身份。
 - 不改正式包的身份、签名与产物名，不做开发包↔正式包的数据迁移或同步。
 
@@ -119,40 +119,42 @@ HAP 模块名固定为 `zcode`：它与 bundleName 相互独立（bundleName 改
 
 ### 1 决策
 
-- **正式包沿用 `~/.zcode`**，不变；**开发包使用 `~/.zcode-dev`**，沿用本仓库「开发身份加 `-dev` 后缀」的习惯（`bundleName` 用 `.dev`、label 用 `-dev`、数据根用 `.zcode-dev`）。
-- 只隔离**数据根**，**不隔离真实 HOME**：zsh 登录环境、`~/.ssh`、`~/.gitconfig`、系统目录授权都依赖真实 home，改 HOME 等于让 dev 看到另一个用户（这也是「不做」项，见 §6）。
+- **正式包的数据根是 `<sandboxBase>/.zcode`**，**开发包是 `<sandboxBase>/.zcode-dev`**；`<sandboxBase>` = 应用沙箱 `/data/storage/el2/base/files`（[impl-03](impl-03-运行时与终端.md) §4）。沿用本仓库「开发身份加 `-dev` 后缀」的习惯（`bundleName` 用 `.dev`、label 用 `-dev`、数据根用 `.zcode-dev`）。
+- 数据根与 `HOME` 都恒落应用沙箱，不随全盘授权变化；真实 home 只作只读输入源（zsh 登录环境、`~/.ssh`、`~/.gitconfig`、系统目录授权都依赖它），应用不写它。
 - 加固项**下游适配层优先**，上游只做必需的 seam。
 
 ### 2 背景
 
-- 凭据主密钥的资产库别名是 `ZCode Credential Encryption:sha256(凭据文件绝对路径)`（[impl-04](impl-04-权限文件与凭据.md) D2），而 OHOS 资产库条目**按应用（uid）隔离**。两个包共用 `~/.zcode` 时算出同一别名却各持不同条目：后启动的包要么查不到密钥触发自动重置（备份并清空共享凭据文件），要么用自己的密钥解对方密文失败 —— 登录态互相作废。
+- 凭据主密钥的资产库别名是 `ZCode Credential Encryption:sha256(凭据文件绝对路径)`（[impl-04](impl-04-权限文件与凭据.md) D2），而 OHOS 资产库条目**按应用（uid）隔离**。两个包共用 `<sandboxBase>/.zcode` 时算出同一别名却各持不同条目：后启动的包要么查不到密钥触发自动重置（备份并清空共享凭据文件），要么用自己的密钥解对方密文失败 —— 登录态互相作废。
 - 合法的 HAP 与 App Bundle 均约 522–525 MB，体积由 `libelectron.so`(187 MB) + app(225 MB) + glm(72 MB) 等必要负载决定；不存在"更小且可安装"的形态。缺 ACL 的 profile 会让 `hdc install` 报 9568289。
 
 ### 3 生效条件
 
-`build-ohos --dev-identity`（即 `ohos:run` 的构建路径）在 resfile 组装副本里写 `config/dev-identity.json`；**main 与 host 各自读**同一个 `<app>/config/dev-identity.json` 并设置，读不到即正式包（行为不变）。host 必须自己读：OHOS 的 utilityProcess 由 appspawn 侧拉起，**不继承 main env**（[impl-03](impl-03-运行时与终端.md)），只靠 main 的 env 会让 host 仍落在 `~/.zcode`；agent 在 host 内以 worker 运行，继承 host env。正式打包（`ohos:bundle`）不带该步骤。
+`build-ohos --dev-identity`（即 `ohos:run` 的构建路径）在 resfile 组装副本里写 `config/dev-identity.json`；**main 与 host 各自读**同一个 `<app>/config/dev-identity.json` 并设置，读不到即正式包（行为不变）。host 必须自己读：OHOS 的 utilityProcess 由 appspawn 侧拉起，**不继承 main env**（[impl-03](impl-03-运行时与终端.md)），只靠 main 的 env 会让 host 仍落在正式包根；凡 main 侧决定数据根的分支（dev 身份）host 都要各自求值（appspawn 拉起、不继承 main env）；agent 在 host 内以 worker 运行，继承 host env。正式打包（`ohos:bundle`）不带该步骤。
 
 ### 4 设置的变量
 
-| 变量                    | dev 值                                                     | 说明                                           |
-| ----------------------- | ---------------------------------------------------------- | ---------------------------------------------- |
-| `ZCODE_DATA_ROOT_DIR`   | `<realHome>/.zcode-dev`（沙箱回退为 `<files>/.zcode-dev`） | 数据根，决定 `v2/`、日志、任务索引、凭据目录   |
-| `ZCODE_HOME`            | 同数据根                                                   | CUA/终端/子进程按它找 dev 根                   |
-| `ZCODE_SESSION_DB_PATH` | `<root>/cli/db/db.sqlite`                                  | Agent 会话库跟着 dev 根                        |
-| `ZCODE_DATA_BASE_DIR`   | 不变（真实 home / 沙箱）                                   | base dir 同时影响 shell 环境等其它路径，不能改 |
+| 变量                    | dev 值                     | 说明                                                                                                           |
+| ----------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `ZCODE_DATA_ROOT_DIR`   | `<sandboxBase>/.zcode-dev` | 数据根，决定 `v2/`、日志、任务索引、凭据目录                                                                   |
+| `ZCODE_HOME`            | 同数据根                   | CUA/终端/子进程按它找 dev 根                                                                                   |
+| `ZCODE_SESSION_DB_PATH` | `<root>/cli/db/db.sqlite`  | Agent 会话库跟着 dev 根                                                                                        |
+| `ZCODE_DATA_BASE_DIR`   | 恒为 `<sandboxBase>`       | base dir 同时影响 shell 环境等其它路径，不能改；host 侧自算同一份补丁（[impl-03](impl-03-运行时与终端.md) §4） |
 
-目录授权迁回真实 home 后（`desktopOhosHomeGrant`）按同一规则重设，不会退回共享根。
+dev 根恒在沙箱内（`<sandboxBase>/.zcode-dev`），与全盘授权无关。真实 home 的既有数据应用不读也不写，不存在与真实 home 之间的合并或迁移。用户发起的数据目录迁移在鸿蒙上仍是过渡性拒绝（见 §7 的拒绝表）。
+
+自定义数据目录（`dataBaseDir`）设置在 OHOS 运行期不生效：指向沙箱内还是沙箱外都忽略，数据根恒为应用沙箱，命中时用 `console.error` 打出 `[ohos-data-root]` 告警。开发包数据根由 `ZCODE_DATA_ROOT_DIR` 决定，不受该设置影响（[impl-03](impl-03-运行时与终端.md) §4）。
 
 #### 上游 seam
 
 - `packages/services/src/paths.ts`：`getZCodeDataRootDir()` 优先返回 `ZCODE_DATA_ROOT_DIR`，**只认绝对路径**；相对路径与空值回落 `{dataBaseDir}/.zcode`。
 - `packages/services/src/setting/settingService.ts`：设置文件路径由 `bootstrapSettingsFile()` 解析——`ZCODE_DESKTOP_HOME_DIR` 优先（桌面 e2e 独立 home），否则 `getZCodeDataRootDir()/v2/setting.json`；设置实例读写与启动迁移校验（`verifyConfiguredDataDirectoryMigrationOnStartup`）同用这一份解析，不绕开数据根。
-- `packages/desktop/src/main/desktopDataBaseDirBootstrap.ts`：main 的启动引导——`resolveBootstrapSettingsFile()` 按数据根取 `{root}/v2/setting.json`，`applyEarlyDataBaseDirBootstrap()` 在 logger / crashReporter 之前读出 `dataBaseDir` 并 `setDataBaseDir()`（正式包的自定义 `dataBaseDir` 因此不会覆盖 dev 的隔离），同时删除 `ZCODE_CREDENTIALS_FILE` env。
+- `packages/desktop/src/main/desktopDataBaseDirBootstrap.ts`：main 的启动引导——`resolveBootstrapSettingsFile()` 按数据根取 `{root}/v2/setting.json`，`applyEarlyDataBaseDirBootstrap()` 读出 `dataBaseDir`，经适配层守卫 `guardOhosDataBaseDir()` 判定后才 `setDataBaseDir()`（OHOS 运行期该设置不生效，数据根恒沙箱），同时删除 `ZCODE_CREDENTIALS_FILE` env；打包产物按 main 入口的 import 顺序求值模块体，它晚于 logger、早于 crashReporter（见 [impl-03](impl-03-运行时与终端.md) §4）。
 
 #### 用户 shell 快照与凭据
 
 - `ZCODE_DATA_ROOT_DIR`、`ZCODE_SESSION_DB_PATH` 在 `SHELL_EXPORT_SKIP_KEYS` 中（`packages/services/src/ohos/ohosUserShellEnv.ts`）：用户 shell 快照合并不能覆盖引导设定的数据根。
-- `credentials.json`、`credential-source`、私有密钥文件与文件锁都在 `<root>/v2/`，随数据根整体隔离；两个包各自持有凭据文件与资产库条目，互不作废。
+- `credentials.json`、`credential-source`、私有密钥文件与文件锁都在 `<root>/v2/`，随数据根整体隔离；两个包各自持有凭据文件与资产库条目，互不作废。资产库条目别名按凭据文件绝对路径计算（[impl-04](impl-04-权限文件与凭据.md) D2）。
 
 ### 5 实现清单
 
@@ -162,41 +164,39 @@ HAP 模块名固定为 `zcode`：它与 bundleName 相互独立（bundleName 改
 | 上游 | `packages/desktop/src/main/desktopDataBaseDirBootstrap.ts`                                                                                      | 启动引导按数据根读 `setting.json` 并应用 `dataBaseDir` |
 | 下游 | `packages/services/src/ohos/ohosDevDataRoot.ts`                                                                                                 | 标记识别 + 数据根/会话库 env 注入（main 与 host 共用） |
 | 下游 | `packages/services/src/ohos/ohosUserShellEnv.ts`                                                                                                | host 入口按标记自设 dev 根（早于 shell 快照合并）      |
-| 下游 | `packages/desktop/src/main/desktopEarlyOhosEnvBootstrap.ts`                                                                                     | main：真实 home / 沙箱两分支应用 dev 根并打日志        |
-| 下游 | `packages/desktop/src/main/desktopOhosHomeGrant.ts`                                                                                             | 授权迁回后重设 dev 根                                  |
-| 下游 | `packages/desktop/scripts/ohos-dev-identity.ts`、`build-ohos.ts`                                                                              | dev 打包写身份标记                                     |
+| 下游 | `packages/desktop/src/main/desktopEarlyOhosEnvBootstrap.ts`                                                                                     | main：按沙箱 base 应用 dev 根并打日志                  |
+| 下游 | `packages/desktop/scripts/ohos-dev-identity.ts`、`build-ohos.ts`                                                                                | dev 打包写身份标记                                     |
 | 门禁 | `architecture-policy.yaml`                                                                                                                      | `ohos-dev-data-root` 例外                              |
 | 测试 | `packages/services/test/ohosDevDataRoot.test.ts`、`packages/services/test/paths.test.ts`、`packages/desktop/scripts/ohos-dev-identity.test.mjs` | 标记识别、env 注入、根覆盖、标记写入                   |
 
 ### 6 验收
 
-真机（HUAWEI MateBook Pro / HarmonyOS 7 / API 26）：
-
-| 项                             | 结果                                                                                                                                                         |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| dev 选择独立数据根             | ✅ 日志 `[ohos-bootstrap] dev identity: dataRoot=/storage/Users/currentUser/.zcode-dev`                                                                      |
-| dev 实际写入 dev 根            | ✅ `[crash-capture] stagingDir=/storage/Users/currentUser/.zcode-dev/v2/crash/live`                                                                          |
-| host 也落在 dev 根             | ✅ `[ohos-host-env] dev data root=/storage/Users/currentUser/.zcode-dev`；`tasks-index ... path=/storage/Users/currentUser/.zcode-dev/v2/tasks-index.sqlite` |
-| 登录不被凭据层拦住             | ✅ 点「浏览器授权登录」后 `oauth.startOAuthWithPolling OK (138.8ms)`                                                                                         |
-| 正式包根不变                   | ✅ 同字段仍为 `/storage/Users/currentUser/.zcode/v2/crash/live`，且无 dev 身份日志                                                                           |
-| 构建产物带标记                 | ✅ `build-ohos` 日志 `开发身份标记已写入 .../resfile/resources/app/config/dev-identity.json`                                                                 |
-| 交替启动后登录态保持           | ⏳ 待两侧各登录一次后执行（当前两包均为登出态）                                                                                                              |
-| 删除 `~/.zcode-dev` 恢复初始态 | 未测（home 目录在 shell 命名空间不可见，需在应用内验证）                                                                                                     |
+| 项                   | 条件                             | 期望                                                                   |
+| -------------------- | -------------------------------- | ---------------------------------------------------------------------- |
+| dev 选择独立数据根   | 装机 dev 包后启动                | `ZCODE_DATA_ROOT_DIR` = `<sandboxBase>/.zcode-dev`，`ZCODE_HOME` 同值  |
+| dev 实际写入 dev 根  | dev 包内产生会话 / 日志          | 文件落在 `<sandboxBase>/.zcode-dev/` 下                                |
+| host 也落在 dev 根   | dev 包启动后拉起 host            | host 侧 `ZCODE_DATA_ROOT_DIR` 同为 `<sandboxBase>/.zcode-dev`          |
+| 正式包根不变         | 正式包启动                       | 数据根为 `<sandboxBase>/.zcode`，无 dev 身份日志                       |
+| 登录不被凭据层拦住   | dev 包内完成一次浏览器授权登录   | 凭据写进 dev 根的 `v2/credentials.json`，资产库条目按 dev 路径别名保存 |
+| 构建产物带标记       | `pnpm ohos:bundle --product dev` | resfile 组装副本含 `config/dev-identity.json`                          |
+| 交替启动后登录态保持 | 两侧各登录一次后交替启动         | 互不清对方的凭据（数据根与资产库条目都隔离）                           |
+| 沙箱清理后回到初始态 | 清除应用数据后重装               | 数据根、凭据、桥目录一并清空，重启后是空数据                           |
 
 ### 7 数据隔离与不做
 
-- 两个身份的数据根互相独立，**不做自动迁移**：dev 首次启动是空数据，正式包读 `~/.zcode`，互不影响。
-- 需要把 `~/.zcode` 里的会话带到 dev 时，手工复制到 `~/.zcode-dev`。
+- 两个身份的数据根互相独立，**不做自动迁移**：dev 首次启动是空数据，正式包读 `<sandboxBase>/.zcode`，互不影响。
+- 需要把正式包里的会话带到 dev 时，手工复制到 `<sandboxBase>/.zcode-dev`。
 
-| 不做                                       | 原因                                                                                       |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| 改 HOME 做隔离                             | zsh / ssh / git / 系统授权都依赖真实 home                                                  |
-| 改 vendor `web_engine` 注入 env            | 上游升级冲突大                                                                             |
-| 为体积裁剪 `libelectron` 或改 HAP 内部压缩 | 破坏签名与加载，且省不下多少                                                               |
-| 把"不可用"自动当"损坏"清凭据               | 设备锁屏/钥匙串未解锁时会误删正常登录（`systemCredentialCipher.ts` 明确禁止）              |
-| 私钥/密码进 CI                             | 安全底线；CI 只出 unsigned                                                                 |
-| 把 `.app` 当可安装包分发                   | `hdc install` 直接 9568446（正确通道见 [plan-01](../plan/plan-01-待实施与路线图.md) P1-1） |
+| 不做                                       | 原因                                                                                                                                                                                                                          |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 改 HOME 做隔离                             | `HOME` 恒为应用沙箱 base；真实 home 是只读输入源，zsh / ssh / git / 系统授权都依赖它                                                                                                                                          |
+| 改 vendor `web_engine` 注入 env            | 上游升级冲突大                                                                                                                                                                                                                |
+| 为体积裁剪 `libelectron` 或改 HAP 内部压缩 | 破坏签名与加载，且省不下多少                                                                                                                                                                                                  |
+| 把"不可用"自动当"损坏"清凭据               | 设备锁屏/钥匙串未解锁时会误删正常登录（`systemCredentialCipher.ts` 明确禁止）                                                                                                                                                 |
+| 私钥/密码进 CI                             | 安全底线；CI 只出 unsigned                                                                                                                                                                                                    |
+| 用 `hdc install` 装 `.app`                 | 直接 9568446；`.app` 由用户在 设置 > 隐私和安全 > 高级 打开「允许来自非应用市场的应用」后本地安装（见 [impl-01](impl-01-构建与打包.md)「设备类型与本地安装」）                                                                |
 | 鸿蒙上执行更换数据目录（数据目录迁移）     | 过渡性拒绝：`updateDataBaseDirForWindow` 在发起拷贝前抛错（`Data directory migration is not supported on OHOS`）；迁移链的 SQLite URI 打开在随包绑定上的可用性未验证。完整适配见 [plan-01](../plan/plan-01-待实施与路线图.md) |
+| 在鸿蒙上支持自定义数据目录                 | 数据根恒为应用沙箱（[impl-03](impl-03-运行时与终端.md) §4）：设置里的 `dataBaseDir` 在 OHOS 运行期不生效，命中即告警；设置页不展示该入口                                                                                      |
 
 ### 8 未决项与残余风险
 

@@ -4,7 +4,8 @@
  */
 export const extensionHostModule = {
   id: "extension-host",
-  requires: ["extension-host-protocol", "mcp-apps-protocol", "rpc", "desktop"],
+  // services：扩展进程入口自应用沙箱数据根补丁（impl-03 §4），用适配层的 ohos-dev-data-root。
+  requires: ["extension-host-protocol", "mcp-apps-protocol", "rpc", "desktop", "services"],
   provides: ["extension-host-process", "extension-host-supervisor"],
   publicEntrypoints: ["index.ts", "contract.ts", "../main/extensionHostSupervisor.ts"],
 } as const;

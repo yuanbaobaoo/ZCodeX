@@ -57,10 +57,6 @@
       "value": "Read clipboard content"
     },
     {
-      "name": "read_write_user_file",
-      "value": "Access user home directory for session data and the zsh environment"
-    },
-    {
       "name": "desktop_dir",
       "value": "Access desktop directory"
     },

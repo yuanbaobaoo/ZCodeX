@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isOhosRuntime } from "@zcode/shared";
 import { OHOS_SHELL_BASE_PATH, SHELL_EXPORT_SKIP_KEYS } from "./ohosUserShellEnv.js";
+import { OHOS_SANDBOX_FILES } from "./ohosDevDataRoot.js";
 import { ensureOhosTmpDir } from "./ohosTmpDir.js";
 
 export function shouldSkipLoginShellCapture(
@@ -21,18 +22,19 @@ const SNAPSHOT_MARKER = "__ZCODE_OHOS_LOGIN_ENV__";
 // shell 自身状态不是用户环境；采集基线里的内部变量也不应进入快照。
 const SHELL_INTERNAL_KEYS = new Set(["_", "SHLVL", "PWD", "OLDPWD", "TERM"]);
 
-export function ohosLoginSnapshotPath(realHome: string): string {
-  return join(realHome, ".zcode", "v2", "ohos-login-env.json");
+// 快照落应用沙箱（impl-03 §4）：卸载即随沙箱清空。
+export function ohosLoginSnapshotPath(sandboxBase: string): string {
+  return join(sandboxBase, ".zcode", "v2", "ohos-login-env.json");
 }
 
 // main 落盘的 shell 绝对路径；host 视图看不到系统 zsh，只能读取该提示。
-export function ohosTerminalShellHintPath(realHome: string): string {
-  return join(realHome, ".zcode", "v2", "ohos-terminal-shell");
+export function ohosTerminalShellHintPath(sandboxBase: string): string {
+  return join(sandboxBase, ".zcode", "v2", "ohos-terminal-shell");
 }
 
-export function writeOhosTerminalShellHint(realHome: string, shell: string): void {
+export function writeOhosTerminalShellHint(sandboxBase: string, shell: string): void {
   try {
-    const hintPath = ohosTerminalShellHintPath(realHome);
+    const hintPath = ohosTerminalShellHintPath(sandboxBase);
     mkdirSync(dirname(hintPath), { recursive: true });
     writeFileSync(hintPath, `${shell}\n`, "utf8");
   } catch {
@@ -40,9 +42,9 @@ export function writeOhosTerminalShellHint(realHome: string, shell: string): voi
   }
 }
 
-export function readOhosTerminalShellHint(realHome: string): string | undefined {
+export function readOhosTerminalShellHint(sandboxBase: string): string | undefined {
   try {
-    const shell = readFileSync(ohosTerminalShellHintPath(realHome), "utf8").trim();
+    const shell = readFileSync(ohosTerminalShellHintPath(sandboxBase), "utf8").trim();
     return shell.startsWith("/") ? shell : undefined;
   } catch {
     return undefined;
@@ -58,8 +60,9 @@ interface LoginSnapshotFile {
 }
 
 // 显式基线：继承 process.env 会把 main 内部变量带进快照，并让 rc 的 PATH 演算在已污染的
-// PATH 上叠加。cwd 必须是真实 home——登录 rc 里的工具链初始化要求 cwd 对进程 uid 可读
-// （cwd=/ 时 shellenv 类脚本会直接失败，真机实证，impl-03）。
+// PATH 上叠加。HOME 与 cwd 指向真实 home（只读输入源）——登录 rc 里的工具链初始化要求
+// cwd 对进程 uid 可读（cwd=/ 时 shellenv 类脚本会直接失败，真机实证，impl-03）；
+// 没有全盘权限时读不到真实 home，本次采集直接失败，快照保持上一份。
 function buildCaptureEnv(realHome: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     HOME: realHome,
@@ -67,7 +70,7 @@ function buildCaptureEnv(realHome: string): NodeJS.ProcessEnv {
     LANG: process.env.LANG ?? "en_US.UTF-8",
     TERM: "dumb",
   };
-  const tmpDir = ensureOhosTmpDir(realHome);
+  const tmpDir = ensureOhosTmpDir(OHOS_SANDBOX_FILES);
   if (tmpDir) env.TMPDIR = tmpDir;
   return env;
 }
@@ -146,7 +149,11 @@ export async function captureOhosLoginShellEnv(
 }
 
 // main 启动后异步刷新快照落盘（fire-and-forget，不阻塞启动路径）。
-export async function refreshOhosLoginShellSnapshot(realHome: string): Promise<boolean> {
+// 采集读真实 home，落盘写应用沙箱。
+export async function refreshOhosLoginShellSnapshot(
+  realHome: string,
+  sandboxBase: string,
+): Promise<boolean> {
   const env = await captureOhosLoginShellEnv(realHome);
   if (!env) return false;
   try {
@@ -157,17 +164,17 @@ export async function refreshOhosLoginShellSnapshot(realHome: string): Promise<b
       cwd: realHome,
       env,
     };
-    writeFileSync(ohosLoginSnapshotPath(realHome), JSON.stringify(snapshot), "utf8");
+    writeFileSync(ohosLoginSnapshotPath(sandboxBase), JSON.stringify(snapshot), "utf8");
     return true;
   } catch {
     return false;
   }
 }
 
-export function loadOhosLoginShellSnapshot(realHome: string): Record<string, string> | null {
+export function loadOhosLoginShellSnapshot(sandboxBase: string): Record<string, string> | null {
   try {
     const parsed = JSON.parse(
-      readFileSync(ohosLoginSnapshotPath(realHome), "utf8"),
+      readFileSync(ohosLoginSnapshotPath(sandboxBase), "utf8"),
     ) as Partial<LoginSnapshotFile>;
     if (
       parsed.version !== 3 ||
@@ -191,10 +198,10 @@ export function loadOhosLoginShellSnapshot(realHome: string): Record<string, str
  * 被用户配置改写。返回应用的键名供日志。
  */
 export function applyOhosLoginShellSnapshotToProcessEnv(
-  realHome: string,
+  sandboxBase: string,
   log: (message: string) => void = () => {},
 ): string[] {
-  const snapshot = loadOhosLoginShellSnapshot(realHome);
+  const snapshot = loadOhosLoginShellSnapshot(sandboxBase);
   if (!snapshot) return [];
   const applied: string[] = [];
   for (const [key, value] of Object.entries(snapshot)) {

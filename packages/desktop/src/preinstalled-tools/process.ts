@@ -11,8 +11,16 @@ import {
   setDataBaseDir,
 } from "@zcode/services/node";
 import { PreinstalledToolsCoordinator } from "@desktop/preinstalled-tools/coordinator.js";
+import {
+  ensureOhosSandboxDataRootEnv,
+  guardOhosDataBaseDir,
+} from "@zcode/services/ohos-dev-data-root";
 
 declare const __ZCODE_PREINSTALL_TEST_BUILD__: boolean;
+
+// OHOS（impl-03 §4）：appspawn 拉起的子进程不继承 main 的 env，本入口必须自应用
+// 沙箱数据根补丁——真实 home 只作只读输入源，永不作数据根落点。
+ensureOhosSandboxDataRootEnv();
 
 const parent = process.parentPort;
 if (!parent) throw new Error("预装工具进程需要父进程通信端口");
@@ -58,7 +66,12 @@ let closing = false;
 async function initialize(
   message: Extract<MainToPreinstalledToolsMessage, { type: "initialize" }>,
 ): Promise<void> {
-  setDataBaseDir(dirname(message.dataRoot));
+  // OHOS（impl-03 §4）：数据根恒为应用沙箱——推导出的 base dir 与沙箱 base 不一致时忽略并告警。
+  const baseDir = dirname(message.dataRoot);
+  const guard = guardOhosDataBaseDir(baseDir, { source: "derived" });
+  if (!guard.ignored) {
+    setDataBaseDir(baseDir);
+  }
   const settings = createSettingService();
   installation = new PreinstalledToolsCoordinator({
     dataRoot: message.dataRoot,

@@ -3,8 +3,7 @@
     "name": "cua",
     "type": "har",
     "deviceTypes": [
-      "2in1",
-      "tablet"
+      "2in1"
     ]
   }
 }

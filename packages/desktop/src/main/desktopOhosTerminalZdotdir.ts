@@ -24,7 +24,7 @@ const GENERATED_MARKER = "zcode-ohos 生成";
 export interface OhosTerminalZdotdirShimOptions {
   /** 垫片目录：应用沙箱，与 broker wrapper 同级（main 与 broker 都读得到）。 */
   shimDir: string;
-  /** 桥目录 `<realHome>/.zcode/bridge/bin`：`.zlogin` 前置到 PATH 的落点。 */
+  /** 桥目录 `<sandboxBase>/.zcode/bridge/bin`：`.zlogin` 前置到 PATH 的落点。 */
   bridgeBinDir: string;
 }
 
@@ -34,7 +34,9 @@ export interface OhosTerminalZdotdirShimOptions {
 // 一个文件。用户 rc 改 ZDOTDIR 时靠 ZCODE_OHOS_USER_ZDOTDIR 跟随，取消时回退 $HOME。
 function shimPrelude(fileName: string, shimDir: string): string[] {
   return [
-    "# " + GENERATED_MARKER + "（可安全删除，下次启动重建）：应用内终端的 ZDOTDIR 垫片（impl-07）。",
+    "# " +
+      GENERATED_MARKER +
+      "（可安全删除，下次启动重建）：应用内终端的 ZDOTDIR 垫片（impl-07）。",
     "# 用户 rc 被 source 期间看到的是真实 ZDOTDIR；用户改它（或取消它）时后续文件跟随。",
     "ZCODE_OHOS_SHIM_ZDOTDIR=" + JSON.stringify(shimDir),
     'if [ -z "${ZCODE_OHOS_USER_ZDOTDIR:-}" ]; then ZCODE_OHOS_USER_ZDOTDIR="${ZCODE_OHOS_REAL_ZDOTDIR:-${HOME:-/}}"; fi',
@@ -54,7 +56,7 @@ function shimLoginTail(bridgeBinDir: string): string[] {
     "ZCODE_OHOS_BRIDGE_BIN=" + JSON.stringify(bridgeBinDir),
     'if [ -d "$ZCODE_OHOS_BRIDGE_BIN" ]; then',
     '  ZCODE_OHOS_PATH_DIRS=("$ZCODE_OHOS_BRIDGE_BIN")',
-    '  for ZCODE_OHOS_PATH_DIR in ${(s.:.)PATH}; do',
+    "  for ZCODE_OHOS_PATH_DIR in ${(s.:.)PATH}; do",
     '    [ -z "$ZCODE_OHOS_PATH_DIR" ] && continue',
     '    [ "$ZCODE_OHOS_PATH_DIR" = "$ZCODE_OHOS_BRIDGE_BIN" ] && continue',
     '    ZCODE_OHOS_PATH_DIRS+=("$ZCODE_OHOS_PATH_DIR")',

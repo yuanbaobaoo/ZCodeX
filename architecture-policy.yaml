@@ -1803,6 +1803,8 @@ modules:
       - mcp-apps-protocol
       - rpc
       - desktop
+      # 扩展进程入口自应用沙箱数据根补丁（impl-03 §4）：用适配层的 ohos-dev-data-root。
+      - services
     publicEntrypoints:
       - packages/desktop/src/extension-host/index.ts
       - packages/desktop/src/extension-host/contract.ts
@@ -2141,9 +2143,10 @@ exceptions:
   - id: ohos-credential-storage
     rule: unmanaged-new-file
     paths:
+      - packages/desktop/src/main/ohos/ohosAssetKeyring.ts
       - packages/desktop/src/main/ohos/ohosAssetKeyStore.ts
       - packages/desktop/src/main/ohos/ohosCredentialBootstrap.ts
-    reason: 鸿蒙凭据主密钥适配（specs/ohos-port/impl/impl-04）：Asset Store NAPI 绑定的候选布局解析与凭据 cipher factory，只做平台后端选择、不承载业务状态；接管 desktop main 不在本次范围内。
+    reason: 鸿蒙凭据主密钥适配（specs/ohos-port/impl/impl-04）：Asset Store NAPI 绑定的候选布局解析、条目别名计算（addon 加载与别名计算独立成不依赖 logger 的模块，供早期引导使用）与凭据 cipher factory，只做平台后端选择、不承载业务状态；接管 desktop main 不在本次范围内。
   - id: ohos-dev-data-root
     rule: unmanaged-new-file
     paths:

@@ -10,9 +10,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
-  renameSync,
   rmSync,
-  rmdirSync,
   statSync,
   symlinkSync,
   unlinkSync,
@@ -32,7 +30,11 @@ import {
   readOhosTerminalShellHint,
 } from "./ohosLoginShellSnapshot.js";
 import { applyOhosExecShimToProcessEnv } from "./ohosExecShim.js";
-import { applyOhosDevDataRootEnv, OHOS_SANDBOX_FILES } from "./ohosDevDataRoot.js";
+import {
+  ensureOhosSandboxDataRootEnv,
+  OHOS_SANDBOX_FILES,
+  resolveOhosRealHome,
+} from "./ohosDevDataRoot.js";
 import { ensureOhosSocketDir, ensureOhosTmpDir } from "./ohosTmpDir.js";
 
 const logger = createServiceLogger("ohos-host-env");
@@ -40,26 +42,27 @@ const logger = createServiceLogger("ohos-host-env");
 // 登录 shell 快照 v3 是唯一来源：main 采集落盘，main/host 双入口各自合并。
 // 无快照时保持引导 PATH，下次启动自愈（host 不继承 main env，impl-03）。
 
-const OHOS_USER_STORAGE_ROOT = "/storage/Users";
-
 // 采集登录 shell 的基线 PATH：与 HiShell 的 appspawn 基线一致，另补 `/bin` 覆盖
 // agent 视图（`/usr/bin` 空挂载，impl-04）。
 export const OHOS_SHELL_BASE_PATH =
   "/usr/local/bin:/data/app/bin:/data/service/hnp/bin:/usr/bin:/bin:/vendor/bin";
 
-// 真实用户 home：优先 currentUser，其次首个非隐藏用户目录。可用 ZCODE_OHOS_REAL_HOME 覆盖。
-export function resolveOhosRealHome(): string | undefined {
-  const override = process.env.ZCODE_OHOS_REAL_HOME?.trim();
-  if (override) return override;
+// 真实 home 的解析在数据根适配层（只读输入源的位置，不是落点）；此路径是它的公开出口。
+export { resolveOhosRealHome } from "./ohosDevDataRoot.js";
+
+/**
+ * 真实 home 的可读判据：全盘权限未授予时应用连读都被拒（EPERM）。
+ *
+ * 判据只决定「能不能读」，不决定数据根落点——数据根恒在应用沙箱（impl-03 §4）。
+ * 有权限时可读 ~/.ssh/config、采集登录 shell 环境；没权限时读不到，主流程照常。
+ */
+export function isOhosRealHomeReadable(realHome: string): boolean {
   try {
-    const entries = readdirSync(OHOS_USER_STORAGE_ROOT).filter((name) => !name.startsWith("."));
-    const current = entries.find((name) => name === "currentUser");
-    if (current) return join(OHOS_USER_STORAGE_ROOT, current);
-    if (entries[0]) return join(OHOS_USER_STORAGE_ROOT, entries[0]);
+    accessSync(realHome, constants.R_OK | constants.X_OK);
+    return true;
   } catch {
-    // 应用沙箱内 /storage/Users 不可读是常态，走标准路径回退
+    return false;
   }
-  return isOhosRuntime() ? join(OHOS_USER_STORAGE_ROOT, "currentUser") : undefined;
 }
 
 // 这些键由应用引导自身管理（数据根/身份/显示），不能被用户配置覆盖。
@@ -77,7 +80,6 @@ export const SHELL_EXPORT_SKIP_KEYS = new Set([
   "HDC_KEY_DIR",
   "ZCODE_RUNTIME_ENV",
   "ZCODE_OHOS_REAL_HOME",
-  "ZCODE_OHOS_HOME_GRANT_PENDING",
   "XDG_CONFIG_HOME",
   "XDG_CACHE_HOME",
   "LD_LIBRARY_PATH",
@@ -98,20 +100,19 @@ function isExecutableFileSync(path: string): boolean {
   }
 }
 
-// ssh/scp wrapper 目录：真实 home 下 .zcode/bridge/bin（应用桥接产物，与用户自己的
+// ssh/scp wrapper 目录：应用沙箱下的 .zcode/bridge/bin（应用桥接产物，与用户自己的
 // bin 隔离；ZCODE_HOME 同根）。host/agent/终端子进程与用户都可见，用户目录 ELF 可
-// exec 是前提。旧位置 .zcode/bin 上带生成标记的 wrapper 由 ensureOhosSshWrappers 清理。
-export function ohosSshWrapperBinDir(realHome: string): string {
-  return join(realHome, ".zcode", "bridge", "bin");
+// exec 是前提。
+export function ohosSshWrapperBinDir(sandboxBase: string): string {
+  return join(sandboxBase, ".zcode", "bridge", "bin");
 }
 
-const LEGACY_SSH_WRAPPER_BIN_DIR_SEGMENTS = [".zcode", "bin"] as const;
-
-function buildSshWrapperScript(realHome: string, tool: "ssh" | "scp"): string {
+function buildSshWrapperScript(sandboxBase: string, realHome: string, tool: "ssh" | "scp"): string {
   // 候选顺序：系统路径 → 运行时 PATH（排除自身）。PATH 来自登录 shell 快照，
   // 用户安装的 ssh 会自然出现在其中（impl-03）。
   const candidates = [`/usr/bin/${tool}`, `/bin/${tool}`];
-  const selfBinDir = ohosSshWrapperBinDir(realHome);
+  const selfBinDir = ohosSshWrapperBinDir(sandboxBase);
+  // ssh config 读真实 home（只读输入源）：没有全盘权限就读不到，wrapper 也不生成。
   const configPath = join(realHome, ".ssh", "config");
   return [
     "#!/bin/sh",
@@ -139,8 +140,8 @@ function buildSshWrapperScript(realHome: string, tool: "ssh" | "scp"): string {
  * `<root>/sdk/default/openharmony/toolchains/hdc`，并对 node / ohpm / hvigor / sdk / hdc
  * 做 realpath 包含性校验。这 5 条路径在镜像里是真实对象，其余条目链接到真实 CLT（impl-07）。
  */
-export function ohosDevecocliCltMirrorDir(realHome: string): string {
-  return join(realHome, ".zcode", "bridge", "devecocli-clt");
+export function ohosDevecocliCltMirrorDir(sandboxBase: string): string {
+  return join(sandboxBase, ".zcode", "bridge", "devecocli-clt");
 }
 
 // 镜像里必须是真实目录的层：devecocli 会 realpath，链接会落回真实 CLT 的 toolchains。
@@ -216,7 +217,11 @@ function ensureCopiedFile(mirrorPath: string, realPath: string): boolean {
     const source = readFileSync(realPath);
     try {
       const stats = lstatSync(mirrorPath);
-      if (stats.isFile() && stats.size === source.length && readFileSync(mirrorPath).equals(source)) {
+      if (
+        stats.isFile() &&
+        stats.size === source.length &&
+        readFileSync(mirrorPath).equals(source)
+      ) {
         return true;
       }
     } catch {
@@ -251,10 +256,10 @@ function buildToolchainsHdcForwarder(hdcDirectPath: string): string {
 
 /** 按真实 CLT 重建镜像根并返回根目录；真实 CLT 不可读或目录不可写时返回 undefined。 */
 export function ensureOhosDevecocliCltMirror(
-  realHome: string,
+  sandboxBase: string,
   realCltRoot: string | undefined,
 ): string | undefined {
-  const root = ohosDevecocliCltMirrorDir(realHome);
+  const root = ohosDevecocliCltMirrorDir(sandboxBase);
   const real = realCltRoot?.trim();
   // 自己就是镜像根时跳过：为它建链接会打回自身。
   if (!real || real === root) return undefined;
@@ -275,7 +280,7 @@ export function ensureOhosDevecocliCltMirror(
   const realToolchains = join(real, ...DEVECOCLI_TOOLCHAINS_SEGMENTS);
   const mirrorToolchains = join(root, ...DEVECOCLI_TOOLCHAINS_SEGMENTS);
   const mirrorSdk = join(root, "sdk", "default", "openharmony");
-  const hdcDirectPath = join(ohosSshWrapperBinDir(realHome), "hdc-direct");
+  const hdcDirectPath = join(ohosSshWrapperBinDir(sandboxBase), "hdc-direct");
   const materialized = DEVECOCLI_MIRROR_ENTRIES.map((entry) => entry.dir);
   try {
     for (const segments of DEVECOCLI_MIRROR_REAL_DIR_SEGMENTS) {
@@ -339,10 +344,10 @@ export function ensureOhosDevecocliCltMirror(
  * `ZCODE_OHOS_DEVECOCLI_REAL_CLT=1` 时不覆盖，直接用用户原环境（排障用）。
  */
 export function ensureOhosDevecocliLauncher(
-  realHome: string,
+  sandboxBase: string,
   mirrorRoot: string,
 ): string | undefined {
-  const binDir = ohosSshWrapperBinDir(realHome);
+  const binDir = ohosSshWrapperBinDir(sandboxBase);
   const script = [
     "#!/bin/sh",
     "# zcode-ohos 生成（可安全删除，下次启动重建）。",
@@ -381,29 +386,27 @@ export function ensureOhosDevecocliLauncher(
 const LEGACY_HDC_STATE_DIR = ".harmony";
 const HDC_STATE_FILES = ["hdckey", "hdckey.pub", "hdc-direct-targets.json"] as const;
 
-/** hdc-direct 的密钥与设备记录收在应用数据目录，不写用户 home 根下的 ~/.harmony。 */
-function ohosHdcKeyDir(realHome: string): string {
-  return join(realHome, ".zcode", "bridge", "hdc");
+/** hdc-direct 的密钥与设备记录收在应用沙箱的数据目录，不写用户 home 根下的 ~/.harmony。 */
+function ohosHdcKeyDir(sandboxBase: string): string {
+  return join(sandboxBase, ".zcode", "bridge", "hdc");
 }
 
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-/** 把旧版 ~/.harmony 迁到应用数据目录；幂等，失败只记录不阻断启动。 */
+/**
+ * 把旧版 ~/.harmony 的状态文件复制到应用沙箱的数据目录；幂等，失败只记录不阻断启动。
+ *
+ * 真实 home 是只读输入源：源文件留在原处，应用不删用户目录里的东西。
+ */
 function migrateLegacyHdcStateDir(realHome: string, keyDir: string): void {
   const legacyDir = join(realHome, LEGACY_HDC_STATE_DIR);
   if (!existsSync(legacyDir)) return;
   try {
     mkdirSync(dirname(keyDir), { recursive: true });
-    // 新目录不存在时整目录搬运，保留权限位与未知文件。
-    if (!existsSync(keyDir)) {
-      renameSync(legacyDir, keyDir);
-      logger.info(`hdc state migrated: ${legacyDir} -> ${keyDir}`);
-      return;
-    }
     mkdirSync(keyDir, { recursive: true });
-    let moved = 0;
+    let copied = 0;
     for (const name of HDC_STATE_FILES) {
       const from = join(legacyDir, name);
       if (!existsSync(from)) continue;
@@ -412,18 +415,12 @@ function migrateLegacyHdcStateDir(realHome: string, keyDir: string): void {
         copyFileSync(from, to);
         // copyFileSync 不保留私有密钥的 0600；显式收紧，公钥保持 0644。
         chmodSync(to, name === "hdckey" ? 0o600 : 0o644);
+        copied += 1;
       }
-      unlinkSync(from);
-      moved += 1;
     }
-    try {
-      rmdirSync(legacyDir);
-    } catch {
-      // 目录里还有未知文件：保留，不替用户删。
-    }
-    if (moved > 0) logger.info(`hdc state migrated: ${moved} file(s) -> ${keyDir}`);
+    if (copied > 0) logger.info(`hdc state copied: ${copied} file(s) -> ${keyDir}`);
   } catch (error) {
-    logger.warn(`hdc state migration skipped: ${error instanceof Error ? error.message : error}`);
+    logger.warn(`hdc state copy skipped: ${error instanceof Error ? error.message : error}`);
   }
 }
 
@@ -463,15 +460,20 @@ function buildHdcLauncherScript(keyDir: string, hdcDirectPath: string): string {
 }
 
 /** 生成 `hdc`/`hdc-direct` 启动器并返回桥目录；目录不可写时返回 undefined，不阻断启动。 */
-export function ensureOhosHdcDirectLauncher(realHome: string): string | undefined {
-  const binDir = ohosSshWrapperBinDir(realHome);
+export function ensureOhosHdcDirectLauncher(
+  sandboxBase: string,
+  realHome: string | undefined,
+): string | undefined {
+  const binDir = ohosSshWrapperBinDir(sandboxBase);
   try {
     mkdirSync(binDir, { recursive: true });
   } catch {
     return undefined;
   }
-  const keyDir = ohosHdcKeyDir(realHome);
-  migrateLegacyHdcStateDir(realHome, keyDir);
+  const keyDir = ohosHdcKeyDir(sandboxBase);
+  if (realHome) {
+    migrateLegacyHdcStateDir(realHome, keyDir);
+  }
   try {
     mkdirSync(keyDir, { recursive: true });
   } catch {
@@ -496,12 +498,12 @@ function removeGeneratedScript(path: string): void {
 }
 
 /** 关闭随包桥时清掉应用生成的入口，hdc 回落到用户环境的客户端（impl-07）。 */
-function removeOhosHdcBridgeArtifacts(realHome: string): void {
-  const binDir = ohosSshWrapperBinDir(realHome);
+function removeOhosHdcBridgeArtifacts(sandboxBase: string): void {
+  const binDir = ohosSshWrapperBinDir(sandboxBase);
   for (const name of ["hdc", "hdc-direct", "devecocli"] as const) {
     removeGeneratedScript(join(binDir, name));
   }
-  rmSync(ohosDevecocliCltMirrorDir(realHome), { recursive: true, force: true });
+  rmSync(ohosDevecocliCltMirrorDir(sandboxBase), { recursive: true, force: true });
 }
 
 function ensureWrapperScript(path: string, content: string): boolean {
@@ -528,17 +530,21 @@ function ensureWrapperScript(path: string, content: string): boolean {
 }
 
 /**
- * 生成 ssh/scp wrapper 并返回 wrapper bin 目录（PATH 前置用）。存在可读的
- * ~/.ssh/config 才生成——没有用户 ssh 配置时注入 wrapper 只会掩盖「未配置」。
+ * 生成 ssh/scp wrapper 并返回 wrapper bin 目录（PATH 前置用）。wrapper 落应用沙箱，
+ * 指向的 ~/.ssh/config 在真实 home（只读输入源）：读不到就不生成——没有用户 ssh 配置时
+ * 注入 wrapper 只会掩盖「未配置」。
  */
-export function ensureOhosSshWrappers(realHome: string): string | undefined {
+export function ensureOhosSshWrappers(
+  sandboxBase: string,
+  realHome: string | undefined,
+): string | undefined {
+  if (!realHome) return undefined;
   try {
     accessSync(join(realHome, ".ssh", "config"), constants.R_OK);
   } catch {
-    return undefined; // 无用户 ssh 配置：不生成，避免掩盖「未配置」
+    return undefined; // 无用户 ssh 配置 / 无全盘权限：不生成，避免掩盖「未配置」
   }
-  removeLegacySshWrappers(realHome);
-  const binDir = ohosSshWrapperBinDir(realHome);
+  const binDir = ohosSshWrapperBinDir(sandboxBase);
   try {
     mkdirSync(binDir, { recursive: true });
   } catch {
@@ -547,31 +553,13 @@ export function ensureOhosSshWrappers(realHome: string): string | undefined {
   const tools: Array<"ssh" | "scp"> = ["ssh", "scp"];
   let anyReady = false;
   for (const tool of tools) {
-    if (ensureWrapperScript(join(binDir, tool), buildSshWrapperScript(realHome, tool))) {
+    if (
+      ensureWrapperScript(join(binDir, tool), buildSshWrapperScript(sandboxBase, realHome, tool))
+    ) {
       anyReady = true;
     }
   }
   return anyReady ? binDir : undefined;
-}
-
-// 迁移清理：删除旧位置（.zcode/bin）上本应用生成的 wrapper。只删内容带生成标记的
-// 文件，用户自放的脚本不动；目录空了才删目录。
-function removeLegacySshWrappers(realHome: string): void {
-  const legacyDir = join(realHome, ...LEGACY_SSH_WRAPPER_BIN_DIR_SEGMENTS);
-  for (const tool of ["ssh", "scp"] as const) {
-    const legacyPath = join(legacyDir, tool);
-    try {
-      if (!readFileSync(legacyPath, "utf8").includes("zcode-ohos 生成")) continue;
-      unlinkSync(legacyPath);
-    } catch {
-      // 不存在或不可读：无需清理
-    }
-  }
-  try {
-    if (readdirSync(legacyDir).length === 0) rmdirSync(legacyDir);
-  } catch {
-    // 目录不存在或非空：保留
-  }
 }
 
 /**
@@ -580,13 +568,12 @@ function removeLegacySshWrappers(realHome: string): void {
  */
 export function resolveOhosTerminalShell(): string | null {
   if (!isOhosRuntime()) return null;
-  const realHome = resolveOhosRealHome();
-  if (!realHome) return null;
-  return readOhosTerminalShellHint(realHome) ?? null;
+  return readOhosTerminalShellHint(OHOS_SANDBOX_FILES) ?? null;
 }
 
 export interface OhosUserShellEnvResult {
-  realHome: string;
+  /** 真实 home（只读输入源）：有全盘权限时可读，读不到时为 undefined。 */
+  realHome?: string;
   pathTouched: boolean;
   appliedVars: string[];
   sshWrapperBinDir?: string;
@@ -594,41 +581,43 @@ export interface OhosUserShellEnvResult {
 
 /**
  * 把用户 shell 环境注入 process.env：快照 v3 是唯一来源（PATH 整体替换、其余键覆盖，
- * SKIP_KEYS 防应用管理键）。无快照时保持引导自身 PATH。
+ * SKIP_KEYS 防应用管理键）。快照落应用沙箱；无快照时保持引导自身 PATH。
  */
 export function applyOhosUserShellEnvToProcessEnv(
   log: (message: string) => void = () => {},
-): OhosUserShellEnvResult | undefined {
+  sandboxBase: string = OHOS_SANDBOX_FILES,
+): OhosUserShellEnvResult {
   const realHome = resolveOhosRealHome();
-  if (!realHome) return undefined;
 
-  const snapshotApplied = applyOhosLoginShellSnapshotToProcessEnv(realHome, log);
+  const snapshotApplied = applyOhosLoginShellSnapshotToProcessEnv(sandboxBase, log);
   const hasSnapshotPath = snapshotApplied.includes("PATH");
 
   // ssh/scp wrapper 前置：平台属主校验坑 + 子进程视图差异的正解（02）。
   // hdc 入口放在同一桥目录：hdc 与 hdc-direct 都由应用提供，用户自己的 shell 不经过它（impl-07）。
-  const sshWrapperBinDir = ensureOhosSshWrappers(realHome);
+  const sshWrapperBinDir = ensureOhosSshWrappers(sandboxBase, realHome);
   const hdcBridgeEnabled = isOhosHdcBridgeEnabled();
-  const hdcBinDir = hdcBridgeEnabled ? ensureOhosHdcDirectLauncher(realHome) : undefined;
+  const hdcBinDir = hdcBridgeEnabled
+    ? ensureOhosHdcDirectLauncher(sandboxBase, realHome)
+    : undefined;
   if (hdcBinDir) {
     // 子进程（agent/Bash/MCP）即使绕过启动器直接调随包 hdc-direct，也落在应用数据目录。
-    process.env.HDC_KEY_DIR = ohosHdcKeyDir(realHome);
+    process.env.HDC_KEY_DIR = ohosHdcKeyDir(sandboxBase);
     // 镜像 CLT 根跟随真实 CLT 重建，只把 toolchains/hdc 换成随包客户端；真实 CLT 不完整时不生成。
     const mirrorRoot = ensureOhosDevecocliCltMirror(
-      realHome,
+      sandboxBase,
       resolveCommandLineToolPath(process.env),
     );
     if (mirrorRoot) {
-      ensureOhosDevecocliLauncher(realHome, mirrorRoot);
+      ensureOhosDevecocliLauncher(sandboxBase, mirrorRoot);
     } else {
       // 镜像根建不出来（真实 CLT 缺被校验文件、不可读，或桥目录不可写）：清掉应用生成的
       // 启动器与上一次留下的镜像根，devecocli 回落用户原环境。只删带生成标记的脚本，
       // hdc / hdc-direct / ssh / scp 与密钥目录保持不动（impl-07）。
       removeGeneratedScript(join(hdcBinDir, "devecocli"));
-      rmSync(ohosDevecocliCltMirrorDir(realHome), { recursive: true, force: true });
+      rmSync(ohosDevecocliCltMirrorDir(sandboxBase), { recursive: true, force: true });
     }
   } else if (!hdcBridgeEnabled) {
-    removeOhosHdcBridgeArtifacts(realHome);
+    removeOhosHdcBridgeArtifacts(sandboxBase);
   }
   const wrapperBinDir = sshWrapperBinDir ?? hdcBinDir;
   if (wrapperBinDir) {
@@ -640,7 +629,7 @@ export function applyOhosUserShellEnvToProcessEnv(
 
   const appliedVars = snapshotApplied.filter((key) => key !== "PATH");
   const result: OhosUserShellEnvResult = {
-    realHome,
+    ...(realHome ? { realHome } : {}),
     pathTouched: hasSnapshotPath,
     appliedVars,
     ...(wrapperBinDir ? { sshWrapperBinDir: wrapperBinDir } : {}),
@@ -689,12 +678,15 @@ export function bootstrapOhosHostUserShellEnv(): void {
   // 其 process.platform 报 "linux"。身份改由本标记跨解释器继承（agent / MCP 子进程 / Bash）。
   // ??= 让显式值优先，便于本地排查与测试。
   process.env[ZCODE_OHOS_RUNTIME_ENV_KEY] ??= "1";
+  // 数据根恒落应用沙箱（impl-03 §4）：host 由 appspawn 拉起、不继承 main env，
+  // 这里自算同一份补丁，两侧数据根同源；落点不在沙箱时由 ensure 打出告警。
+  const dataRootStatus = ensureOhosSandboxDataRootEnv();
   // TMPDIR 只作用于 host（agent）与继承它的终端；平台 /tmp 可写但跨进程共享、不随应用清理（impl-03/impl-04）。
-  const realHome = resolveOhosRealHome();
-  const tmpDir = realHome ? ensureOhosTmpDir(realHome) : undefined;
-  // 开发包数据根（impl-08）：host 不继承 main env，按包内标记自设；TMPDIR 建得出来即真实 home 可写。
-  const devRoot = applyOhosDevDataRootEnv(tmpDir && realHome ? realHome : OHOS_SANDBOX_FILES);
-  if (devRoot) logger.info(undefined, `dev data root=${devRoot}`);
+  // TMPDIR 跟数据根走，落应用沙箱内的 tmp。
+  const tmpDir = ensureOhosTmpDir(OHOS_SANDBOX_FILES);
+  if (dataRootStatus.devRoot) {
+    logger.info(undefined, `dev data root=${dataRootStatus.devRoot}`);
+  }
   applyOhosUserShellEnvToProcessEnv((message) => {
     logger.info(undefined, message);
   });

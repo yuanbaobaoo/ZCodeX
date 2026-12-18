@@ -1,3 +1,7 @@
+// OHOS 环境引导必须是 main 入口的第一个 import：重定向 HOME/数据根到应用沙箱（真实用户目录不可写）。
+// 打包产物按 import 顺序求值模块体，logger 的模块级 mkdir 晚于本引导求值就会在主进程启动期抛
+// EPERM 崩掉（真实 home 的 .zcode 不存在且无写权限时），见 impl-03 §4。
+import { waitForOhosLoginShellSnapshot } from "./desktopEarlyOhosEnvBootstrap.js";
 import { resolvePreinstalledToolsRelease } from "@zcode/shared/preinstalled-tools";
 import {
   spawnPreinstalledToolsProcess,
@@ -12,12 +16,8 @@ import { createRemoteConversationTelemetryDispatcher } from "@zcode/shared/conve
 import { installRequestSecurityDiagnostics } from "./request-security-edition/index.js";
 import { createLocalTtftExporter } from "./localTtftExporter.js";
 /* eslint-disable max-lines */
-// OHOS 环境引导必须最先执行：重定向 HOME/数据根到应用沙箱（真实用户目录不可写），
-// 晚于 dataBaseDir 引导会让 logger 的首个 mkdir EPERM 崩溃。
-import { waitForOhosLoginShellSnapshot } from "./desktopEarlyOhosEnvBootstrap.js";
 import "./desktopEarlyDataBaseDirBootstrap.js";
 import { resolveBootstrapSettingsFile } from "./desktopDataBaseDirBootstrap.js";
-import { ensureOhosHomeGrant } from "./desktopOhosHomeGrant.js";
 import { bootstrapOhosShareInbox } from "./desktopOhosShareInbox.js";
 import { writeOhosWindowThemeFile } from "./desktopOhosWindowTheme.js";
 import "./desktopEarlyChromiumHardwareAccelerationBootstrap.js";
@@ -94,6 +94,7 @@ import {
   resolveDefaultZCodeAgentCommand,
   startupStorage,
 } from "@zcode/services/node";
+import { guardOhosDataBaseDir } from "@zcode/services/ohos-dev-data-root";
 import {
   desktopMenuMessageIds,
   dataBaseDirRecoveryRequestSchema,
@@ -2688,8 +2689,6 @@ app.whenReady().then(async () => {
   installLocalMediaPreviewProtocol(session.defaultSession.protocol, {
     isPathAuthorized: localMediaPreviewPathRegistry.isAuthorized,
   });
-  // 鸿蒙：首个窗口就绪后如需用户目录授权（数据根暂落沙箱），弹一次目录授权并迁回真实 home。
-  void ensureOhosHomeGrant(logger);
   // 鸿蒙：碰一碰投送收件（沙箱监听 → 数据根搬运 → 转发 renderer），非 OHOS 空操作。
   bootstrapOhosShareInbox(logger);
   // 鸿蒙：系统栏深浅跟随——启动先按 system 占位写桥文件，主题就绪后由 IPC 链覆盖；
@@ -2726,7 +2725,11 @@ app.whenReady().then(async () => {
   try {
     bootstrapSettings = await mainSettingService.get();
     if (bootstrapSettings.dataBaseDir) {
-      setDataBaseDir(bootstrapSettings.dataBaseDir);
+      // OHOS（impl-03 §4）：数据根恒为应用沙箱，自定义数据目录设置不生效（命中即告警）。
+      const guard = guardOhosDataBaseDir(bootstrapSettings.dataBaseDir, { source: "setting" });
+      if (!guard.ignored) {
+        setDataBaseDir(bootstrapSettings.dataBaseDir);
+      }
     }
     if (bootstrapSettings.locale) {
       loadedBootstrapLocale = true;

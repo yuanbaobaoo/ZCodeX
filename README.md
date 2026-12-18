@@ -74,7 +74,7 @@ pnpm ohos:release            # 正式发布（固定 production）：默认 defa
 | 最新未签名 HAP      | [ZCode-latest-ohos-arm64-unsigned.hap](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64-unsigned.hap) |
 | 历史版本 / 校验文件 | [Releases](https://github.com/yuanbaobaoo/ZCodeX/releases)（推 `v<versionName>` tag，CI 自动构建发布，附 sha256）                           |
 
-装之前要先自己签名：Profile 必须带上面那 7 个受限权限的 ACL，否则装机报 9568289，见
+装之前要先自己签名：Profile 必须带上面那 6 个受限权限的 ACL，否则装机报 9568289，见
 [自行签名安装](#自行签名安装权限提示)。
 
 ## 环境准备
@@ -166,16 +166,15 @@ pnpm ohos:run -- --hqf --device 127.0.0.1:5555   # 改了构建产物（out/）�
 
 ## 自行签名安装（权限提示）
 
-Release 里的 HAP 是未签名的，得自己签名才能装。包内申请了 7 个受限权限（`system_basic` / `manual_settings`），
+Release 里的 HAP 是未签名的，得自己签名才能装。包内申请了 6 个受限权限（`system_basic` / `manual_settings`），
 **签名用的 Profile 必须在 `allowed-acls` 里逐条写上**，否则装机直接报 9568289。
 
 | 受限权限                                            | 用途                                 | 备注                                                       |
 | --------------------------------------------------- | ------------------------------------ | ---------------------------------------------------------- |
 | `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY` | 允许 V8 JIT / WASM                   | 运行刚需，缺了全程 jitless                                 |
 | `ohos.permission.CUSTOM_SANDBOX`                    | 动态沙箱，可 exec 用户目录里的工具链 | 运行刚需，缺了终端 / agent 无法执行用户装好的工具          |
-| `ohos.permission.ACCESS_USER_FULL_DISK`             | 全盘文件访问                         | 对应系统设置里的「访问全盘文件」，应用内有引导页与主页提示 |
+| `ohos.permission.ACCESS_USER_FULL_DISK`             | 全盘文件访问                         | 可选：对应系统设置里的「访问全盘文件」，应用内有引导页与主页提示；不开启也能用，只是读不到真实 home |
 | `ohos.permission.CONTROL_DEVICE`                    | 电脑控制（输入注入）                 | 缺了电脑控制不可用                                         |
-| `ohos.permission.READ_WRITE_USER_FILE`              | 读写真实用户 home                    | 缺了用户 shell 环境注入失效                                |
 | `ohos.permission.READ_PASTEBOARD`                   | 读取剪贴板                           |                                                            |
 | `ohos.permission.READ_WRITE_DESKTOP_DIRECTORY`      | Desktop 目录读写                     | 未授予时 Desktop 报 EPERM，只有全盘权限不够                |
 

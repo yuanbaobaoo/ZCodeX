@@ -840,6 +840,9 @@ export type CuaOsSupport =
 /**
  * OHOS「访问全盘文件」授权状态（impl-04）。
  * supported=false 表示当前平台没有这个入口（非 Desktop-OHOS），UI 不出现相关控件。
+ *
+ * 状态只描述「当前是否已授权」：数据根恒落应用沙箱，授权变化不改变数据根，也不要求重启
+ * （impl-03 §4）。
  */
 export interface OhosFullDiskAccessStatus {
   supported: boolean;

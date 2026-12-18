@@ -8,6 +8,7 @@
 //   - 闲时任务（off_peak_tasks）：启动回收中断任务，认领 schedulable=1 的 queued 任务派发；
 //     与 automation 表/消息/常量全部独立，⚠ 无 misfire-skip 语义（顺延不丢弃）
 // 本进程只读写 tasks-index，不碰 UI / agent runtime；createTask 由 host 域执行。
+import { ensureOhosSandboxDataRootEnv } from "@zcode/services/ohos-dev-data-root";
 import {
   AutomationRepo,
   computeAutomationNextRunAt,
@@ -28,6 +29,11 @@ import {
   startSchedulerResourceTelemetry,
   type SchedulerResourceTelemetry,
 } from "./schedulerResourceTelemetry.js";
+
+// OHOS（impl-03 §4）：appspawn 拉起的子进程不继承 main 的 env，本入口必须自应用
+// 沙箱数据根补丁——否则 services/paths.ts 的 HOME 兜底会拼出真实 home，在真实 home 里
+// 建出第二个数据根。补丁与落点自检由适配层统一收口，落点异常只告警、不打断启动。
+ensureOhosSandboxDataRootEnv();
 
 /** 轮询间隔：cron 最小粒度是分钟，20s 轮询足以按时命中且开销低。 */
 const POLL_INTERVAL_MS = 20_000;

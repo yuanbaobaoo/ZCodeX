@@ -51,6 +51,7 @@ import { registerResourceManagerNetworkIpc } from "./resourceManagerNetwork.js";
 import { applyWindowsTitleBarTheme, getWindowOverlayTheme } from "./desktopWindowChrome.js";
 import { writeOhosWindowThemeFile } from "./desktopOhosWindowTheme.js";
 import {
+  buildOhosFullDiskAccessStatus,
   readOhosFullDiskAccessStatus,
   watchOhosFullDiskAccessGranted,
   writeOhosFullDiskAccessRequest,
@@ -435,19 +436,21 @@ export function registerPlatformIpcHandlers(options: {
     writeOhosFullDiskAccessRequest(options.logger);
   });
   if (isOhosRuntime()) {
-    watchOhosFullDiskAccessGranted((granted) => {
-      // 同步刷新 env 快照：早期引导注入的值在 ArkTS 首写桥文件前可能偏旧，
-      // 之后拉起的 host/agent 经 spawn env 拿到纠正值（impl-04）。
-      process.env[ZCODE_OHOS_FULL_DISK_ACCESS_ENV_KEY] = granted ? "1" : "0";
-      const status: OhosFullDiskAccessStatus = { supported: true, granted };
+    const pushFullDiskAccessStatus = (status: OhosFullDiskAccessStatus): void => {
       for (const win of BrowserWindow.getAllWindows()) {
         if (!win.isDestroyed()) {
           win.webContents.send(PlatformChannels.OhosFullDiskAccessChanged, status);
         }
       }
+    };
+    // 授权状态只推状态：数据根恒落应用沙箱，授权变化不影响数据根，也不要求重启（impl-03 §4）。
+    watchOhosFullDiskAccessGranted((granted) => {
+      // 同步刷新 env 快照：早期引导注入的值在 ArkTS 首写桥文件前可能偏旧，
+      // 之后拉起的 host/agent 经 spawn env 拿到纠正值（impl-04）。
+      process.env[ZCODE_OHOS_FULL_DISK_ACCESS_ENV_KEY] = granted ? "1" : "0";
+      pushFullDiskAccessStatus(buildOhosFullDiskAccessStatus(granted));
     }, options.logger);
   }
-
 
   // OHOS「辅助操作」(CONTROL_DEVICE) 权限（impl-06）：状态读自 ArkTS 桥 status.json，
   // watch 推送给所有窗口；「去开启」走请求文件（ArkTS 服务 1s tick 消费）。

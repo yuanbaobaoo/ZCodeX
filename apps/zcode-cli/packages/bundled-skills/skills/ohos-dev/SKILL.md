@@ -186,8 +186,8 @@ find_sdk_from_tool() {
 
 ## 4. 环境事实（先读）
 
-- `~` 有歧义：`echo $HOME`——`/storage/Users/...` 是真实用户 home，`/data/storage/...`
-  是应用沙箱。用户文件在 `/storage/Users/currentUser/...`，路径一律写全。
+- `~` 恒指应用沙箱：`echo $HOME` 得到 `/data/storage/...`。真实用户 home 在
+  `/storage/Users/currentUser/...`，由 `ZCODE_OHOS_REAL_HOME` 标出；用户文件路径一律写全。
 - `env | grep ZCODE_OHOS_FULL_DISK_ACCESS` 是进程启动时的全盘权限快照（`1`/`0`）；
   系统设置改了之后，新会话才会看到变化。
 - **HarmonyOS 工程路径必须是 ASCII**：`devecocli create` 会报

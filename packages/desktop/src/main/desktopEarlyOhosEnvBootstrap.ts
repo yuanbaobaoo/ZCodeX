@@ -1,10 +1,17 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { isOhosRuntime, ZCODE_OHOS_FULL_DISK_ACCESS_ENV_KEY } from "@zcode/shared";
 import { loadNodeSqlite } from "@zcode/shared/nodeSqliteCompat";
 import { installOhosNodeRuntimeCompat } from "@zcode/shared/ohos-node-runtime-compat";
-import { applyOhosUserShellEnvToProcessEnv, resolveOhosRealHome } from "@zcode/services/ohos";
-import { applyOhosDevDataRootEnv, OHOS_SANDBOX_FILES } from "@zcode/services/ohos-dev-data-root";
+import {
+  applyOhosUserShellEnvToProcessEnv,
+  isOhosRealHomeReadable,
+  resolveOhosRealHome,
+} from "@zcode/services/ohos";
+import {
+  ensureOhosSandboxDataRootEnv,
+  OHOS_SANDBOX_FILES,
+} from "@zcode/services/ohos-dev-data-root";
 import {
   refreshOhosLoginShellSnapshot,
   writeOhosTerminalShellHint,
@@ -13,23 +20,9 @@ import { resolveOhosZshPath } from "./desktopRuntimeEnv.js";
 import { readOhosFullDiskAccessGrantedSync } from "./desktopOhosFullDiskAccess.js";
 
 // 鸿蒙早期引导：必须在任何子进程 spawn 前执行（index.ts 顶部求值）。GUI 继承不到登录
-// shell 环境，main/host 各自应用快照；数据根优先真实 home，不可写先落沙箱待授权迁回
-// （与 host 共享）。
+// shell 环境，main/host 各自应用快照；数据根恒落应用沙箱，真实 home 只作只读输入源
+// （与 host 共享同一份取值）。
 export { OHOS_SANDBOX_FILES };
-
-// 写权探针：真实落一个临时文件。mkdirSync(recursive) 在目录已存在时静默成功，
-// 掩盖「存在但不可写」（装机实测 .zcode 存在却不可写，logger 建 v2/logs 即 EPERM）。
-export function isDirWritable(dir: string): boolean {
-  try {
-    mkdirSync(join(dir, ".zcode"), { recursive: true });
-    const probe = join(dir, ".zcode", `.write-probe-${process.pid}`);
-    writeFileSync(probe, "");
-    rmSync(probe);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export function bootstrapOhosRuntimeEnv(): void {
   if (!isOhosRuntime()) return;
@@ -40,8 +33,9 @@ export function bootstrapOhosRuntimeEnv(): void {
     process.env.UV_USE_IO_URING = "0";
   }
 
-  // 数据根：优先真实 home（可写即用）；不可写先落沙箱保启动，置授权待办，
-  // 首窗就绪后 desktopOhosHomeGrant 弹一次授权并迁回。JIT 引导不受 HOME 影响。
+  // 数据根恒落应用沙箱（impl-03 §4）：应用自身产物（桥目录、凭据、会话、日志、快照）
+  // 一律写沙箱，卸载即随沙箱清空。真实 home 只作只读输入源：有全盘权限时可读
+  // ~/.ssh/config 与登录 shell 环境，读不到不影响数据根，也不阻塞启动。
   const realHome = resolveOhosRealHome();
   // 全盘权限快照（impl-04）：host/agent/Bash 经 env 继承自知文件访问面。此处早于
   // 首窗，桥文件可能尚未由 ArkTS 写入（按未授权报）；IPC watch 回调会刷新本值，
@@ -49,46 +43,30 @@ export function bootstrapOhosRuntimeEnv(): void {
   process.env[ZCODE_OHOS_FULL_DISK_ACCESS_ENV_KEY] = readOhosFullDiskAccessGrantedSync()
     ? "1"
     : "0";
-  const homeWritable = realHome ? isDirWritable(realHome) : false;
+  // 真实 home 的可读判据：只决定能不能读，不决定数据根落点。
+  const realHomeReadable = realHome ? isOhosRealHomeReadable(realHome) : false;
   // 开发包数据根（impl-08）：标记存在才生效，正式包保持 {HOME}/.zcode。
   let devRoot: string | null = null;
   // 追踪日志经 Electron 适配层进 hilog（tag Electron）：装机排障用，记录分支与
   // 关键 env。注意默认缓冲滚动极快，抓取配方见 specs/ohos-port/README.md（hilog -G 16M + -T Electron）。
-  console.log(
-    `[ohos-bootstrap] realHome=${realHome ?? "(none)"} homeWritable=${homeWritable} ` +
+  console.error(
+    `[ohos-bootstrap] realHome=${realHome ?? "(none)"} readable=${realHomeReadable} ` +
       `uid=${process.getuid?.() ?? "?"} envHOME=${process.env.HOME ?? "(none)"}`,
   );
-  if (realHome && homeWritable) {
-    process.env.HOME = realHome;
-    process.env.ZCODE_DATA_BASE_DIR ??= realHome;
-    process.env.ZCODE_HOME ??= join(realHome, ".zcode");
-    devRoot = applyOhosDevDataRootEnv(realHome);
-    // 用户 shell 环境（登录快照）：main 注入 process.env；host/agent 由 host
-    // 入口自行应用（不继承 main env）。
-    applyOhosUserShellEnvToProcessEnv((message) => {
-      console.log(`[ohos-bootstrap] ${message}`);
-    });
-  } else {
-    console.log(
-      `[ohos-bootstrap] sandbox fallback: ZCODE_DATA_BASE_DIR=${OHOS_SANDBOX_FILES} ` +
-        `grantPending=${realHome ? "1" : "0"}`,
-    );
-    process.env.HOME = OHOS_SANDBOX_FILES;
-    process.env.ZCODE_DATA_BASE_DIR ??= OHOS_SANDBOX_FILES;
-    process.env.ZCODE_HOME ??= join(OHOS_SANDBOX_FILES, ".zcode");
-    devRoot = applyOhosDevDataRootEnv(OHOS_SANDBOX_FILES);
-    if (!process.env.XDG_CONFIG_HOME) {
-      process.env.XDG_CONFIG_HOME = join(OHOS_SANDBOX_FILES, ".config");
-    }
-    if (!process.env.XDG_CACHE_HOME) {
-      process.env.XDG_CACHE_HOME = join(OHOS_SANDBOX_FILES, ".cache");
-    }
-    if (realHome) {
-      process.env.ZCODE_OHOS_REAL_HOME = realHome;
-      process.env.ZCODE_OHOS_HOME_GRANT_PENDING = "1";
-    }
-  }
-  if (devRoot) console.log(`[ohos-bootstrap] dev identity: dataRoot=${devRoot}`);
+  // 数据根 env 补丁（impl-03 §4）：main 与 host 共用同一份取值，两侧数据根不分叉。
+  // 补丁与落点自检由适配层的 ensure 统一收口：落点不在沙箱时打出告警，不打断启动。
+  const dataRootStatus = ensureOhosSandboxDataRootEnv();
+  devRoot = dataRootStatus.devRoot;
+  // 用户 shell 环境（登录快照）：main 注入 process.env；host/agent 由 host
+  // 入口自行应用（不继承 main env）。
+  applyOhosUserShellEnvToProcessEnv((message) => {
+    console.error(`[ohos-bootstrap] ${message}`);
+  });
+  console.error(
+    `[ohos-bootstrap] effective env: HOME=${process.env.HOME ?? "(none)"} ` +
+      `ZCODE_DATA_BASE_DIR=${process.env.ZCODE_DATA_BASE_DIR ?? "(none)"}`,
+  );
+  if (devRoot) console.error(`[ohos-bootstrap] dev identity: dataRoot=${devRoot}`);
 
   // V8 JIT 引导必须尽早：沙箱默认禁 RWX，未 prctl(SET_JITFORT) 前跑重负载 JS
   // 会 CodeRange 崩溃。加载 sqlite 绑定即触发该 prctl 并预热兼容层缓存。
@@ -114,23 +92,23 @@ export function bootstrapOhosRuntimeEnv(): void {
 
   // 登录 shell 快照刷新（异步落盘）：main 侧系统 zsh 可 exec（host 视图没有），
   // 采集 rc 演算的完整环境；快照是 main/host/终端的唯一用户环境来源（impl-03）。
-  if (realHome) {
-    ohosLoginShellSnapshotReady = refreshOhosLoginShellSnapshot(realHome).then(
+  if (realHome && realHomeReadable) {
+    ohosLoginShellSnapshotReady = refreshOhosLoginShellSnapshot(realHome, OHOS_SANDBOX_FILES).then(
       (captured) => {
-        console.log(`[ohos-bootstrap] login shell snapshot v3 captured=${captured}`);
+        console.error(`[ohos-bootstrap] login shell snapshot v3 captured=${captured}`);
         return captured;
       },
       (error) => {
-        console.log(`[ohos-bootstrap] login shell snapshot v3 failed: ${String(error)}`);
+        console.error(`[ohos-bootstrap] login shell snapshot v3 failed: ${String(error)}`);
         return false;
       },
     );
-    // 终端 shell hint：fork env 传不进 appspawn host（装机实证），exec 又在 main——
-    // main 视图解析出的可 exec shell 经文件下发，host 的 resolveTerminalShell 读取。
-    const terminalShell = resolveOhosZshPath();
-    if (terminalShell) {
-      writeOhosTerminalShellHint(realHome, terminalShell);
-    }
+  }
+  // 终端 shell hint：fork env 传不进 appspawn host（装机实证），exec 又在 main——
+  // main 视图解析出的可 exec shell 经文件下发，host 的 resolveTerminalShell 读取。
+  const terminalShell = resolveOhosZshPath();
+  if (terminalShell) {
+    writeOhosTerminalShellHint(OHOS_SANDBOX_FILES, terminalShell);
   }
 }
 

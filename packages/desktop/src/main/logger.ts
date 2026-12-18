@@ -14,9 +14,31 @@ function getLogDir() {
   return join(getAppConfigDir(), "logs");
 }
 
-// 启动时确保日志目录存在
+// 日志目录可能不可写（如用户目录没有写权限时）：目录创建失败不能让主进程崩在模块加载期，
+// 失败只告警，靠每次写日志前的惰性重试恢复；同一目录连续失败只告警一次，避免刷屏。
+const unavailableLogDirs = new Set<string>();
+
+function ensureLogDir(logDir: string): boolean {
+  try {
+    mkdirSync(logDir, { recursive: true });
+    unavailableLogDirs.delete(logDir);
+    return true;
+  } catch (error) {
+    if (!unavailableLogDirs.has(logDir)) {
+      unavailableLogDirs.add(logDir);
+      safeConsoleWrite(
+        "warn",
+        `[logger] log directory unavailable, file logging skipped: ${logDir}`,
+        error,
+      );
+    }
+    return false;
+  }
+}
+
+// 启动时确保日志目录存在；失败不抛，目录不可写只影响文件日志。
 const LOG_DIR = getLogDir();
-mkdirSync(LOG_DIR, { recursive: true });
+ensureLogDir(LOG_DIR);
 
 const logRetentionResult = cleanupExpiredLogFiles(LOG_DIR);
 if (logRetentionResult.failedFiles.length > 0) {
@@ -103,10 +125,15 @@ function write(level: LogLevel, source: string, ...args: unknown[]) {
     localTtftLogs.enqueue({ path: filePath, line });
     return;
   }
-  mkdirSync(logDir, { recursive: true });
+  // 目录不可写时只丢这条文件日志，console 输出照旧；日志失败不能反过来杀掉主进程。
+  const logDirReady = ensureLogDir(logDir);
 
   // 同时保留 console 输出，方便开发调试；console 也加时间戳和 PID，与文件格式对齐
   safeConsoleWrite(level, `[${ts}] [pid:${pid}] [${source}]`, ...args);
+
+  if (!logDirReady) {
+    return;
+  }
 
   try {
     maybeThrowInjectedFsFault({ operation: "appendFile", path: filePath });
@@ -123,11 +150,16 @@ function writeDedicated(filePrefix: string, level: LogLevel, source: string, ...
   const message = args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ");
   const line = `[${ts}] [${level}] [pid:${pid}] [${source}] ${message}\n`;
   const logDir = getLogDir();
-  mkdirSync(logDir, { recursive: true });
+  // 目录不可写时只丢这条日志，不抛。
+  if (!ensureLogDir(logDir)) {
+    return;
+  }
   // Bugfix: 远控 relay trace 与主日志混放时，目录内文件会快速增多，人工排查不直观。
   // 这里把高频 trace 分流到 logs 子目录，避免影响主日志浏览与导出定位。
   const dedicatedDir = join(logDir, "web-remote-control");
-  mkdirSync(dedicatedDir, { recursive: true });
+  if (!ensureLogDir(dedicatedDir)) {
+    return;
+  }
   const filePath = join(dedicatedDir, `${filePrefix}-${formatDate(now)}.log`);
 
   try {

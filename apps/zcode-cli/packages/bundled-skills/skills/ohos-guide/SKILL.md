@@ -33,7 +33,7 @@ ZCode 内置终端跑的是系统 `/usr/bin/zsh -il`，与 HiShell 同一套 she
 - Ctrl-C / Ctrl-Z 不是终端驱动转信号，`fg` / `bg` 不适用；长任务用 `timeout`，或直接关掉会话。
 - 终端和 Agent 的 Bash 共用「登录 shell 快照」：应用启动时执行一次 `zsh -ilc 'env -0'`，
   把 PATH 等变量固化。**改完 `.zshrc` 要重启 ZCode**，新 PATH 才会进终端和 Agent。
-- 临时文件用 `$TMPDIR`（host/终端指向 `~/.zcode/tmp`，main 是沙箱 cache）；不要硬编码 `/tmp`。
+- 临时文件用 `$TMPDIR`（host/终端指向应用沙箱内的 `.zcode/tmp`，main 是沙箱 cache）；不要硬编码 `/tmp`。
   `/tmp` 是设备真实 userdata 目录，应用凭 `expert` 组可写，但会跨进程共享、不随应用清理，
   也可能被其他 expert 进程看到。
 - 随包的 `rg` / `find` / `ugrep` 可能没有可执行位：临时用 `/bin/grep`、`/usr/bin/find`，

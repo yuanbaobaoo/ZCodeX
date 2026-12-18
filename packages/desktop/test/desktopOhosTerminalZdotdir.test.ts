@@ -36,16 +36,14 @@ describe("isOhosTerminalPathPinEnabled", () => {
     expect(isOhosTerminalPathPinEnabled({})).toBe(true);
     expect(isOhosTerminalPathPinEnabled({ [OHOS_TERMINAL_PATH_PIN_ENV_KEY]: "1" })).toBe(true);
     for (const value of ["0", "off", "false", "native", "disabled", " OFF "]) {
-      expect(isOhosTerminalPathPinEnabled({ [OHOS_TERMINAL_PATH_PIN_ENV_KEY]: value })).toBe(
-        false,
-      );
+      expect(isOhosTerminalPathPinEnabled({ [OHOS_TERMINAL_PATH_PIN_ENV_KEY]: value })).toBe(false);
     }
   });
 });
 
 describe("buildOhosTerminalZdotdirShimFiles", () => {
   const shimDir = "/data/storage/el2/base/files/zcode-terminal/zdotdir";
-  const bridgeBinDir = "/storage/Users/currentUser/.zcode/bridge/bin";
+  const bridgeBinDir = "/data/storage/el2/base/files/.zcode/bridge/bin";
   const files = buildOhosTerminalZdotdirShimFiles({ shimDir, bridgeBinDir });
 
   it("生成四个启动文件，都带生成标记", () => {
@@ -84,7 +82,7 @@ describe("buildOhosTerminalZdotdirShimFiles", () => {
     const login = files[".zlogin"];
     expect(login).toContain(`ZCODE_OHOS_BRIDGE_BIN=${JSON.stringify(bridgeBinDir)}`);
     expect(login).toContain('ZCODE_OHOS_PATH_DIRS=("$ZCODE_OHOS_BRIDGE_BIN")');
-    expect(login).toContain('for ZCODE_OHOS_PATH_DIR in ${(s.:.)PATH}; do');
+    expect(login).toContain("for ZCODE_OHOS_PATH_DIR in ${(s.:.)PATH}; do");
     expect(login).toContain('[ "$ZCODE_OHOS_PATH_DIR" = "$ZCODE_OHOS_BRIDGE_BIN" ] && continue');
     expect(login).toContain('export PATH="${(j.:.)ZCODE_OHOS_PATH_DIRS}"');
     expect(login).toContain('export ZDOTDIR="$ZCODE_OHOS_USER_ZDOTDIR"');
@@ -95,7 +93,9 @@ describe("buildOhosTerminalZdotdirShimFiles", () => {
     const loginLines = login.split("\n");
     const sourceLine = loginLines.findIndex((line) => line.includes('"$ZDOTDIR/.zlogin"'));
     expect(sourceLine).toBeGreaterThan(0);
-    expect(loginLines.indexOf('export ZDOTDIR="$ZCODE_OHOS_USER_ZDOTDIR"')).toBeGreaterThan(sourceLine);
+    expect(loginLines.indexOf('export ZDOTDIR="$ZCODE_OHOS_USER_ZDOTDIR"')).toBeGreaterThan(
+      sourceLine,
+    );
   });
 
   it("其余三个文件不前置 PATH，也不清理辅助变量（登录 shell 的最后一个文件才收尾）", () => {
@@ -159,7 +159,10 @@ describe("broker 源码与垫片接线", () => {
     readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 
   it("可读镜像与嵌入源码都在两条 spawn 路径上装垫片", () => {
-    for (const path of ["../src/main/desktopOhosTerminalBroker.ts", "../scripts/ohos-terminal-broker.ts"]) {
+    for (const path of [
+      "../src/main/desktopOhosTerminalBroker.ts",
+      "../scripts/ohos-terminal-broker.ts",
+    ]) {
       const source = read(path);
       expect(source).toContain("ZCODE_OHOS_TERMINAL_ZDOTDIR");
       expect(source.match(/applyZdotdirShim\(env\);/gu)).toHaveLength(2);

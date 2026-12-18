@@ -16,9 +16,14 @@ import {
   postToMain,
 } from "#src/extension-host/runtime.js";
 import { connectWindowHost, type WindowConnection } from "#src/extension-host/windowConnection.js";
+import { ensureOhosSandboxDataRootEnv } from "@zcode/services/ohos-dev-data-root";
 
 /** 退出与计划重启时所有 deactivate 共用的时间预算；Main 在 1.5 秒后强杀。 */
 const DEACTIVATE_BUDGET_MS = 1_000;
+
+// OHOS（impl-03 §4）：appspawn 拉起的子进程不继承 main 的 env，本入口必须自应用
+// 沙箱数据根补丁——真实 home 只作只读输入源，永不作数据根落点。
+ensureOhosSandboxDataRootEnv();
 
 installRuntimeGuards();
 // 在加载任何扩展之前打开环境代理（§18.1 H3）：全局 fetch 跟随设置页的代理与 No Proxy。

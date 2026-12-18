@@ -174,6 +174,7 @@ export function GeneralSectionContent({
   isWindowsDesktop,
   isLinuxDesktop,
   linuxCloseToTray,
+  platform,
   showIntegratedTerminalShell = false,
   setLocalePreference,
   setNotificationEnabled,
@@ -804,23 +805,26 @@ export function GeneralSectionContent({
         ) : null}
       </SettingsGroupCard>
 
-      <SettingsGroupCard>
-        <SettingsRow
-          searchId="settings.dataBaseDir"
-          label={intl.formatMessage({ id: "settings.dataBaseDir" })}
-          description={intl.formatMessage({
-            id: "settings.dataBaseDirDescription",
-          })}
-          control={
-            <DataBaseDirControl
-              dataBaseDir={dataBaseDir}
-              defaultHomeDir={defaultHomeDir}
-              onDataBaseDirChange={onDataBaseDirChange}
-              onSelectDataBaseDir={onSelectDataBaseDir}
-            />
-          }
-        />
-      </SettingsGroupCard>
+      {/* OHOS（impl-03 §4）：数据根恒为应用沙箱，自定义数据目录设置不生效——不展示该入口。 */}
+      {platform?.isOhos === true ? null : (
+        <SettingsGroupCard>
+          <SettingsRow
+            searchId="settings.dataBaseDir"
+            label={intl.formatMessage({ id: "settings.dataBaseDir" })}
+            description={intl.formatMessage({
+              id: "settings.dataBaseDirDescription",
+            })}
+            control={
+              <DataBaseDirControl
+                dataBaseDir={dataBaseDir}
+                defaultHomeDir={defaultHomeDir}
+                onDataBaseDirChange={onDataBaseDirChange}
+                onSelectDataBaseDir={onSelectDataBaseDir}
+              />
+            }
+          />
+        </SettingsGroupCard>
+      )}
 
       <SettingsGroupCard>
         <SettingsRow

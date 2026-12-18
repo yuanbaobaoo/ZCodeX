@@ -449,7 +449,10 @@ export default defineConfig([
     removeNodeProtocol: false,
     target: "node22",
     external: desktopNodeRuntimeExternals,
-    noExternal: ["@zcode/shared", "@zcode/rpc", /^@modelcontextprotocol\//],
+    // @zcode/services 也要内联：扩展进程入口自应用沙箱数据根补丁（impl-03 §4）要用它的适配层，
+    // 留着裸包引用会让安装包（electron-builder 排除 node_modules/@zcode）启动即
+    // ERR_MODULE_NOT_FOUND。入口只引 ohos-dev-data-root 一个子路径，内联图很小。
+    noExternal: ["@zcode/shared", "@zcode/rpc", "@zcode/services", /^@modelcontextprotocol\//],
     define: createSharedDefines(),
     esbuildOptions(options) {
       applyDesktopTsupEsbuildSecurityOptions(options);

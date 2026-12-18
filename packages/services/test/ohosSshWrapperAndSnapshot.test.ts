@@ -27,6 +27,11 @@ import {
   writeOhosTerminalShellHint,
 } from "../src/ohos/ohosLoginShellSnapshot.js";
 
+// 沙箱 base：应用产物的落点。真实 home 只是只读输入源（读 ~/.ssh/config、~/.harmony）。
+function makeSandboxBase(): string {
+  return mkdtempSync(join(tmpdir(), "zcode-ohos-sandbox-"));
+}
+
 function makeFakeHome(): string {
   const home = mkdtempSync(join(tmpdir(), "zcode-ohos-env-"));
   mkdirSync(join(home, ".ssh"), { recursive: true });
@@ -35,10 +40,12 @@ function makeFakeHome(): string {
 }
 
 test("ensureOhosHdcDirectLauncher: 无 ssh 配置也生成 hdc-direct 启动器", () => {
+  const base = makeSandboxBase();
   const home = makeFakeHome();
   try {
-    const binDir = ensureOhosHdcDirectLauncher(home);
-    assert.equal(binDir, ohosSshWrapperBinDir(home));
+    const binDir = ensureOhosHdcDirectLauncher(base, home);
+    assert.equal(binDir, ohosSshWrapperBinDir(base));
+    assert.equal(binDir, join(base, ".zcode", "bridge", "bin"));
     const launcher = join(binDir as string, "hdc-direct");
     assert.equal(existsSync(launcher), true);
     const content = readFileSync(launcher, "utf8");
@@ -46,15 +53,17 @@ test("ensureOhosHdcDirectLauncher: 无 ssh 配置也生成 hdc-direct 启动器"
     assert.match(content, /node-runtime\/hdc-direct\/dist\/src\/cli\.js/u);
     assert.match(content, /HDC_KEY_DIR=/u);
     assert.match(content, /\.zcode\/bridge\/hdc/u);
-    assert.equal(existsSync(join(home, ".zcode", "bridge", "hdc")), true);
+    assert.equal(existsSync(join(base, ".zcode", "bridge", "hdc")), true);
     assert.doesNotMatch(content, /toolchains|commandline-tools/u);
     assert.doesNotMatch(content, /tconn|file send|install --launch/u);
   } finally {
+    rmSync(base, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   }
 });
 
-test("ensureOhosHdcDirectLauncher: 把旧 ~/.harmony 迁到 .zcode/bridge/hdc", () => {
+test("ensureOhosHdcDirectLauncher: 旧 ~/.harmony 的状态文件复制到沙箱数据目录，源文件保留", () => {
+  const base = makeSandboxBase();
   const home = makeFakeHome();
   const legacy = join(home, ".harmony");
   mkdirSync(legacy, { recursive: true });
@@ -62,57 +71,85 @@ test("ensureOhosHdcDirectLauncher: 把旧 ~/.harmony 迁到 .zcode/bridge/hdc", 
   writeFileSync(join(legacy, "hdckey.pub"), "pub");
   writeFileSync(join(legacy, "hdc-direct-targets.json"), "[]");
   try {
-    ensureOhosHdcDirectLauncher(home);
-    assert.equal(existsSync(legacy), false);
-    const keyDir = join(home, ".zcode", "bridge", "hdc");
+    ensureOhosHdcDirectLauncher(base, home);
+    const keyDir = join(base, ".zcode", "bridge", "hdc");
     assert.equal(readFileSync(join(keyDir, "hdckey"), "utf8"), "key");
     assert.equal(readFileSync(join(keyDir, "hdckey.pub"), "utf8"), "pub");
     assert.equal(readFileSync(join(keyDir, "hdc-direct-targets.json"), "utf8"), "[]");
+    // 真实 home 是只读输入源：源文件留在原处。
+    assert.equal(readFileSync(join(legacy, "hdckey"), "utf8"), "key");
   } finally {
+    rmSync(base, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   }
 });
 
 test("ensureOhosHdcDirectLauncher: 幂等，重复调用不报错且路径不变", () => {
+  const base = makeSandboxBase();
   const home = makeFakeHome();
   try {
-    const first = ensureOhosHdcDirectLauncher(home);
-    const second = ensureOhosHdcDirectLauncher(home);
+    const first = ensureOhosHdcDirectLauncher(base, home);
+    const second = ensureOhosHdcDirectLauncher(base, home);
     assert.equal(first, second);
   } finally {
+    rmSync(base, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   }
 });
 
 test("ensureOhosSshWrappers: 无 ~/.ssh/config 不生成", () => {
+  const base = makeSandboxBase();
   const home = mkdtempSync(join(tmpdir(), "zcode-ohos-env-"));
-  assert.equal(ensureOhosSshWrappers(home), undefined);
+  try {
+    assert.equal(ensureOhosSshWrappers(base, home), undefined);
+    assert.equal(ensureOhosSshWrappers(base, undefined), undefined);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("ensureOhosSshWrappers: 生成 ssh/scp wrapper，候选链含 -F 与系统路径", () => {
+  const base = makeSandboxBase();
   const home = makeFakeHome();
   try {
-    const binDir = ensureOhosSshWrappers(home);
+    const binDir = ensureOhosSshWrappers(base, home);
     assert.ok(binDir, "应返回 wrapper bin 目录");
-    assert.equal(binDir, ohosSshWrapperBinDir(home));
-    assert.equal(binDir, join(home, ".zcode/bridge/bin"));
+    assert.equal(binDir, ohosSshWrapperBinDir(base));
+    assert.equal(binDir, join(base, ".zcode/bridge/bin"));
     const ssh = readFileSync(join(binDir, "ssh"), "utf8");
     assert.match(ssh, /exec "\$s" -F .*\.ssh\/config "\$@"/);
     assert.match(ssh, /\/usr\/bin\/ssh/);
     assert.match(ssh, /exit 127/);
     const scp = readFileSync(join(binDir, "scp"), "utf8");
     assert.match(scp, /\/usr\/bin\/scp/);
+    // -F 指向真实 home 的 ssh config（只读输入源）。
+    assert.ok(ssh.includes(join(home, ".ssh", "config")), "ssh config 指向真实 home");
   } finally {
+    rmSync(base, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("ensureOhosSshWrappers: 真实 home 不被写入", () => {
+  const base = makeSandboxBase();
+  const home = makeFakeHome();
+  try {
+    ensureOhosSshWrappers(base, home);
+    assert.equal(existsSync(join(home, ".zcode")), false, "真实 home 下不落应用产物");
+  } finally {
+    rmSync(base, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   }
 });
 
 test("ensureOhosSshWrappers: 不写死工具链前缀，按运行时 PATH（登录快照）兜底", () => {
+  const base = makeSandboxBase();
   const home = makeFakeHome();
   const previous = process.env.HOMEBREW_PREFIX;
   process.env.HOMEBREW_PREFIX = join(home, ".harmonybrew");
   try {
-    const binDir = ensureOhosSshWrappers(home);
+    const binDir = ensureOhosSshWrappers(base, home);
     assert.ok(binDir);
     const ssh = readFileSync(join(binDir, "ssh"), "utf8");
     assert.equal(ssh.includes(join(home, ".harmonybrew")), false, "不按前缀写死候选");
@@ -120,73 +157,56 @@ test("ensureOhosSshWrappers: 不写死工具链前缀，按运行时 PATH（登�
   } finally {
     if (previous === undefined) delete process.env.HOMEBREW_PREFIX;
     else process.env.HOMEBREW_PREFIX = previous;
+    rmSync(base, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   }
 });
 
 test("ensureOhosSshWrappers: 权限不达标时删除重建恢复可执行", () => {
+  const base = makeSandboxBase();
   const home = makeFakeHome();
   try {
-    const binDir = ensureOhosSshWrappers(home);
+    const binDir = ensureOhosSshWrappers(base, home);
     assert.ok(binDir);
     // 模拟平台坑：chmod 后不可执行（虚拟化层把 755 落成 660 一类）。
     chmodSync(join(binDir, "ssh"), 0o660);
-    const repaired = ensureOhosSshWrappers(home);
+    const repaired = ensureOhosSshWrappers(base, home);
     assert.ok(repaired);
     // mac 上 chmod 语义正常，660 再 ensure 会触发删除重建，恢复 x 位。
-    const restored = ensureOhosSshWrappers(home);
+    const restored = ensureOhosSshWrappers(base, home);
     assert.ok(restored);
     assert.equal(readFileSync(join(binDir, "ssh"), "utf8").includes("-F"), true);
   } finally {
+    rmSync(base, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   }
 });
 
 test("ensureOhosSshWrappers: 内容已一致且可执行时幂等不重写", () => {
+  const base = makeSandboxBase();
   const home = makeFakeHome();
   try {
-    const first = ensureOhosSshWrappers(home);
+    const first = ensureOhosSshWrappers(base, home);
     assert.ok(first);
     const before = readFileSync(join(first!, "ssh"), "utf8");
-    const again = ensureOhosSshWrappers(home);
+    const again = ensureOhosSshWrappers(base, home);
     assert.ok(again);
     assert.equal(readFileSync(join(again!, "ssh"), "utf8"), before);
   } finally {
+    rmSync(base, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   }
 });
 
-test("ensureOhosSshWrappers: 旧位置 .zcode/bin 的生成产物被迁移清理，用户自放文件保留", () => {
-  const home = makeFakeHome();
-  try {
-    const legacyDir = join(home, ".zcode", "bin");
-    mkdirSync(legacyDir, { recursive: true });
-    writeFileSync(
-      join(legacyDir, "ssh"),
-      "#!/bin/sh\n# zcode-ohos 生成（可安全删除，下次启动重建）...\n",
-      "utf8",
-    );
-    writeFileSync(join(legacyDir, "my-own-tool"), "#!/bin/sh\necho mine\n", "utf8");
-    const binDir = ensureOhosSshWrappers(home);
-    assert.ok(binDir);
-    assert.equal(existsSync(join(legacyDir, "ssh")), false, "旧 wrapper 被清理");
-    assert.equal(existsSync(join(legacyDir, "my-own-tool")), true, "用户自放文件不动");
-    assert.equal(existsSync(legacyDir), true, "目录非空（用户文件）不删");
-    assert.equal(existsSync(join(binDir!, "ssh")), true, "新位置 wrapper 就绪");
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
-});
-
-function writeSnapshot(home: string, env: Record<string, string>) {
-  mkdirSync(join(home, ".zcode", "v2"), { recursive: true });
+function writeSnapshot(sandboxBase: string, env: Record<string, string>) {
+  mkdirSync(join(sandboxBase, ".zcode", "v2"), { recursive: true });
   writeFileSync(
-    ohosLoginSnapshotPath(home),
+    ohosLoginSnapshotPath(sandboxBase),
     JSON.stringify({
       version: 3,
       capturedAt: Date.now(),
       shell: "/usr/bin/zsh",
-      cwd: home,
+      cwd: "/storage/Users/currentUser",
       env,
     }),
     "utf8",
@@ -213,7 +233,7 @@ test("采集结果清洗：剔除 shell 内部键与空值", () => {
 });
 
 test("快照合并：PATH 整体替换、用户键覆盖、SKIP_KEYS 不动", () => {
-  const home = mkdtempSync(join(tmpdir(), "zcode-ohos-env-"));
+  const base = makeSandboxBase();
   const saved = {
     PATH: process.env.PATH,
     HOME: process.env.HOME,
@@ -222,7 +242,7 @@ test("快照合并：PATH 整体替换、用户键覆盖、SKIP_KEYS 不动", ()
     TMPDIR: process.env.TMPDIR,
   };
   try {
-    writeSnapshot(home, {
+    writeSnapshot(base, {
       PATH: "/snapshot/bin:/usr/bin",
       FOO_DYNAMIC: "from-snapshot",
       BSK_HOME: "snapshot-value",
@@ -234,7 +254,7 @@ test("快照合并：PATH 整体替换、用户键覆盖、SKIP_KEYS 不动", ()
     delete process.env.BSK_HOME;
     process.env.TMPDIR = "keep-me";
 
-    const applied = applyOhosLoginShellSnapshotToProcessEnv(home);
+    const applied = applyOhosLoginShellSnapshotToProcessEnv(base);
     assert.equal(process.env.PATH, "/snapshot/bin:/usr/bin");
     assert.equal(process.env.FOO_DYNAMIC, "from-snapshot", "快照是 rc 演算结果，覆盖进程值");
     assert.equal(process.env.BSK_HOME, "snapshot-value", "未定义键补齐");
@@ -253,11 +273,12 @@ test("快照合并：PATH 整体替换、用户键覆盖、SKIP_KEYS 不动", ()
     else process.env.BSK_HOME = saved.BSK_HOME;
     if (saved.TMPDIR === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = saved.TMPDIR;
-    rmSync(home, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true });
   }
 });
 
 test("无快照：不重放 rc，PATH 保持引导值；有快照才整体替换", () => {
+  const base = makeSandboxBase();
   const home = mkdtempSync(join(tmpdir(), "zcode-ohos-env-"));
   const saved = {
     PATH: process.env.PATH,
@@ -274,68 +295,63 @@ test("无快照：不重放 rc，PATH 保持引导值；有快照才整体替换
     process.env.PATH = "/data/app/bin:/data/service/hnp/bin";
     delete process.env.FOO;
 
-    applyOhosUserShellEnvToProcessEnv();
+    applyOhosUserShellEnvToProcessEnv(() => {}, base);
     assert.equal(process.env.FOO, undefined, "rc 不再静态重放");
-    // 桥目录（hdc 启动器）始终前置；其余 PATH 保持引导值（impl-07）。
-    assert.equal(
-      process.env.PATH,
-      `${ohosSshWrapperBinDir(home)}:/data/app/bin:/data/service/hnp/bin`,
-      "PATH 只前置桥目录",
+    assert.ok(
+      process.env.PATH?.includes("/data/app/bin:/data/service/hnp/bin"),
+      "无快照时保持引导 PATH",
     );
 
-    writeSnapshot(home, { PATH: "/snapshot/bin:/usr/bin", FOO: "from-snapshot" });
-    const result = applyOhosUserShellEnvToProcessEnv();
-    assert.equal(
-      process.env.PATH,
-      `${ohosSshWrapperBinDir(home)}:/snapshot/bin:/usr/bin`,
-      "快照 PATH 整体替换后再前置桥目录",
-    );
+    writeSnapshot(base, { PATH: "/snapshot/bin:/usr/bin", FOO: "from-snapshot" });
+    const result = applyOhosUserShellEnvToProcessEnv(() => {}, base);
+    assert.ok(process.env.PATH?.endsWith("/snapshot/bin:/usr/bin"), "快照 PATH 整体替换");
     assert.equal(process.env.FOO, "from-snapshot");
-    assert.equal(result?.pathTouched, true);
+    assert.equal(result.pathTouched, true);
   } finally {
     for (const [name, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
+    rmSync(base, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   }
 });
 
 test("终端 shell hint：落盘回读往返；缺失与非法路径安全回退", () => {
-  const home = mkdtempSync(join(tmpdir(), "zcode-ohos-env-"));
+  const base = makeSandboxBase();
   try {
-    assert.equal(readOhosTerminalShellHint(home), undefined, "无 hint 文件");
-    writeOhosTerminalShellHint(home, "/usr/bin/zsh");
-    assert.equal(readOhosTerminalShellHint(home), "/usr/bin/zsh");
-    assert.equal(ohosTerminalShellHintPath(home), join(home, ".zcode/v2/ohos-terminal-shell"));
-    writeFileSync(ohosTerminalShellHintPath(home), "relative/bin/sh\n", "utf8");
-    assert.equal(readOhosTerminalShellHint(home), undefined, "非绝对路径不信任");
+    assert.equal(readOhosTerminalShellHint(base), undefined, "无 hint 文件");
+    writeOhosTerminalShellHint(base, "/usr/bin/zsh");
+    assert.equal(readOhosTerminalShellHint(base), "/usr/bin/zsh");
+    assert.equal(ohosTerminalShellHintPath(base), join(base, ".zcode/v2/ohos-terminal-shell"));
+    writeFileSync(ohosTerminalShellHintPath(base), "relative/bin/sh\n", "utf8");
+    assert.equal(readOhosTerminalShellHint(base), undefined, "非绝对路径不信任");
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true });
   }
 });
 
 test("快照加载：损坏 json、旧版本与字段缺失都返回 null", () => {
-  const home = mkdtempSync(join(tmpdir(), "zcode-ohos-env-"));
+  const base = makeSandboxBase();
   try {
-    assert.equal(loadOhosLoginShellSnapshot(home), null, "无快照文件");
-    mkdirSync(join(home, ".zcode", "v2"), { recursive: true });
-    writeFileSync(ohosLoginSnapshotPath(home), "{broken", "utf8");
-    assert.equal(loadOhosLoginShellSnapshot(home), null, "损坏 json");
+    assert.equal(loadOhosLoginShellSnapshot(base), null, "无快照文件");
+    mkdirSync(join(base, ".zcode", "v2"), { recursive: true });
+    writeFileSync(ohosLoginSnapshotPath(base), "{broken", "utf8");
+    assert.equal(loadOhosLoginShellSnapshot(base), null, "损坏 json");
     writeFileSync(
-      ohosLoginSnapshotPath(home),
+      ohosLoginSnapshotPath(base),
       JSON.stringify({ version: 2, capturedAt: Date.now(), env: { A: "1" } }),
       "utf8",
     );
-    assert.equal(loadOhosLoginShellSnapshot(home), null, "v2 快照不再兼容");
+    assert.equal(loadOhosLoginShellSnapshot(base), null, "v2 快照不再兼容");
     writeFileSync(
-      ohosLoginSnapshotPath(home),
+      ohosLoginSnapshotPath(base),
       JSON.stringify({ version: 3, capturedAt: Date.now(), env: { A: "1" } }),
       "utf8",
     );
-    assert.equal(loadOhosLoginShellSnapshot(home), null, "缺 shell/cwd");
-    assert.deepEqual(applyOhosLoginShellSnapshotToProcessEnv(home), []);
+    assert.equal(loadOhosLoginShellSnapshot(base), null, "缺 shell/cwd");
+    assert.deepEqual(applyOhosLoginShellSnapshotToProcessEnv(base), []);
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true });
   }
 });

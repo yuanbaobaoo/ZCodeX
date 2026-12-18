@@ -49,12 +49,47 @@ HAP（io.github.yuanbaobaoo.zcodex）
   adapter 取解锁副作用。agent 经 host env 继承。
 - 另：Chromium 侧靠 `ALLOW_WRITABLE_CODE_MEMORY` 权限阻止 jitless 注入。
 
-### 4. HOME 对应用通常不可写
+### 4. 数据根恒落应用沙箱
 
-- 约束：首个 logger 的 mkdir 就 EPERM。
-- 做法：main 最早引导时做一次真实落文件的写权探测（mkdir 成功不代表可写）。可写就把真实 home
-  当数据根；不可写先落应用沙箱保证能启动，首窗就绪后弹一次目录授权（ArkTS `UriGrantHelper`
-  持久化），授权后再迁回来。
+- 约束：应用自身产物（会话、凭据、设置库、任务索引、日志、桥目录、快照、临时目录）必须落在应用一定
+  能写、且随卸载一起清空的位置；真实用户目录的写权限由系统按「访问全盘文件」授予，不能当落点。
+- 做法：数据根恒为应用沙箱 `<sandboxBase>/.zcode`，`<sandboxBase>` = `/data/storage/el2/base/files`；
+  `HOME`、`ZCODE_DATA_BASE_DIR`、`ZCODE_HOME`、`XDG_CONFIG_HOME`、`XDG_CACHE_HOME`、`TMPDIR` 都按它取值
+  （`services/ohos/ohosDevDataRoot.ts` 的 `resolveOhosDataRootEnvPatch` 是唯一取值口，main 与每个子进程入口共用）。
+  开发包的数据根是同沙箱下的 `.zcode-dev`（[impl-08](impl-08-开发包与数据根.md)）。
+- 自定义数据目录（`dataBaseDir`）设置在 OHOS 运行期不生效：指向沙箱内还是沙箱外都忽略，数据根
+  恒为应用沙箱。命中时用 `console.error` 打出 `[ohos-data-root]` 告警，不静默、不抛异常打断启动。
+  判定在适配层 `services/ohos/ohosDevDataRoot.ts` 的 `guardOhosDataBaseDir()`；main 早引导
+  （`desktopDataBaseDirBootstrap.ts`）、main 设置回读（`main/index.ts`）与预装工具进程
+  （`preinstalled-tools/process.ts`）三个调用点都先过守卫再决定是否 `setDataBaseDir()`。
+  设置页在 OHOS 上不展示「数据目录」入口。
+- 子进程入口必须自应用沙箱数据根补丁：appspawn 拉起的子进程（host、cron scheduler、extension host、
+  预装工具进程）不继承 main 的 env，`utilityProcess.fork` 的 `env` 也传不进去。补丁写在子进程自己的
+  模块体最早期——`ensureOhosSandboxDataRootEnv()`（`services/ohos/ohosDevDataRoot.ts`），main 与 host
+  走同一个入口。未自应用补丁的进程会用 `HOME` 兜底拼出真实 home，在真实 home 里建出第二个数据根。
+  补丁后落点不在 `<sandboxBase>` 下时用 `console.error` 打出告警（不静默、不抛异常打断启动）。
+  真实 home 永不作数据根落点。
+- 真实 home 是**只读输入源**：位置由 `ZCODE_OHOS_REAL_HOME` 标出。有「访问全盘文件」权限时可读
+  `~/.ssh/config`、采集登录 shell 环境（采集的 `HOME` 与 `cwd` 指向真实 home）；没有权限时读不到，
+  主流程照常——数据根不变、不合并、不要求重启、不弹阻塞式模态、不抛错。
+- 可读判据只有一条：`accessSync(realHome, R_OK | X_OK)`（`services/ohos/ohosUserShellEnv.ts` 的
+  `isOhosRealHomeReadable`）。它只决定「能不能读」，不决定数据根落点。
+- 落点清单（全部在沙箱内）：`bridge/bin`、`bridge/devecocli-clt`、`bridge/hdc`、
+  `v2/ohos-login-env.json`、`v2/ohos-terminal-shell`、`tmp`、`v2/credentials.json` 与私钥回退文件。
+- 真实 home 里的既有文件（用户的 `.zcode`、`.harmony`、`.ssh/config`、rc 等）应用只读不写：
+  用户目录里 hdc 客户端的默认状态目录 `~/.harmony` 里的状态文件复制进沙箱，源文件保留在原处。
+- 启动顺序约束：`packages/desktop/src/main/index.ts` 的**第一个 import** 必须是 OHOS 早引导
+  （`./desktopEarlyOhosEnvBootstrap.js`），早于任何会初始化 logger 或触碰数据根的模块。打包产物按 import
+  顺序求值模块体，logger 在模块级建日志目录——它晚于早引导求值就会把目录创建失败抛在主进程启动期。
+- 早引导的依赖图不能引入 desktop 的 logger（`packages/desktop/src/main/logger.ts`）：
+  `desktopEarlyOhosEnvBootstrap.ts` 的直接依赖 `@zcode/shared`、`@zcode/shared/nodeSqliteCompat`、
+  `@zcode/shared/ohos-node-runtime-compat`、`@zcode/services/ohos`、`@zcode/services/ohos-dev-data-root`、
+  `@zcode/services/ohos-login-snapshot`、`./desktopRuntimeEnv.js`、`./desktopOhosFullDiskAccess.js` 及其传递依赖都不
+  import logger；新增依赖要保持该性质。
+- 日志目录不可写不得让应用崩溃：目录创建是惰性的（每次写日志前才确保存在），创建失败只丢这一条文件日志
+  并在控制台告警，不抛未捕获异常；日志保留期清理在目录不存在时同样不抛。
+- 硬约束：数据库初始化（任务索引库、设置文件）必须在沙箱数据根上完成；数据根恒沙箱，没有任何分支
+  会把它切到真实 home。
 
 ### 5. 拿不到用户的 zsh 登录环境
 
@@ -68,10 +103,11 @@ HAP（io.github.yuanbaobaoo.zcodex）
 ### 6. 登录 shell 快照 v3
 
 - 采集（main）：引导后异步跑 `/usr/bin/zsh -ilc 'env -0'`，和用户终端同一个 shell、同一套 rc；
-  用标记对提取防止 rc 的 stdout 污染，12s 超时。`cwd=<realHome>`（rc 里的工具链初始化要求 cwd
-  对进程 uid 可读），给一份最小基线 env（`HOME/PATH/LANG/TMPDIR/TERM=dumb`），不继承
-  `process.env`。
-- 落盘：剔除 `_/SHLVL/PWD/OLDPWD/TERM` 和空值，写到 `<realHome>/.zcode/v2/ohos-login-env.json`，
+  用标记对提取防止 rc 的 stdout 污染，12s 超时。`cwd=<realHome>`、`HOME=<realHome>`（rc 里的工具链初始化
+  要求 cwd 对进程 uid 可读），给一份最小基线 env（`PATH/LANG/TMPDIR/TERM=dumb`），不继承
+  `process.env`；`TMPDIR` 指向沙箱内的 tmp。
+- 采集条件：真实 home 可读（有「访问全盘文件」权限）才采集；读不到时跳过采集，上一份快照继续用。
+- 落盘：剔除 `_/SHLVL/PWD/OLDPWD/TERM` 和空值，写到沙箱内 `<sandboxBase>/.zcode/v2/ohos-login-env.json`，
   格式 v3 = `{version, capturedAt, shell, cwd, env}`。
 - 应用（host）：PATH 用快照整体替换，其余键覆盖；`SHELL_EXPORT_SKIP_KEYS` 保护
   HOME/XDG/TMPDIR 这些应用自己管的键。没有快照就保持引导自身的 PATH。
@@ -79,7 +115,7 @@ HAP（io.github.yuanbaobaoo.zcodex）
   做：host 视图里没有 `/usr/bin/zsh`，而 main 的异步 spawn 不会触发 clone3 SIGSYS。
 
 ```
-main 引导 ── 采集 v3（cwd=realHome, 最小基线） ──落盘──► v2/ohos-login-env.json
+main 引导 ── 采集 v3（cwd=realHome, 最小基线） ──落盘──► <sandbox>/.zcode/v2/ohos-login-env.json
 host 引导 ── 有快照：PATH 整体替换 + 用户键覆盖；无快照：保持引导 PATH ──► agent Worker / Bash
 终端      ── main 域 spawn /usr/bin/zsh -il（env 随 spawn 消息下发：快照 PATH/LD_PRELOAD/TMPDIR）
 （快照由 main 每次启动重写；host 启动读到的可能是上一次的，下次启动自愈）
@@ -88,12 +124,12 @@ host 引导 ── 有快照：PATH 整体替换 + 用户键覆盖；无快照�
 ### 7. 临时目录与 socket 目录
 
 - TMPDIR：平台 `/tmp` 属主/组 expert(1076)、权限 `2770`；应用 token 在 expert 组里，实际**可写**，
-  但它是真实 userdata 目录、跨进程共享且不随应用清理。仍改用 `<realHome>/.zcode/tmp`——
-  和 `/storage/Users` 同一文件系统，临时文件 move 到工作区不会 `EXDEV`；启动时按 `0700` 创建；
-  只对 host（agent）和终端生效，main 保持原值；`TMPDIR` 进 `SHELL_EXPORT_SKIP_KEYS`。
+  但它是真实 userdata 目录、跨进程共享且不随应用清理。仍改用沙箱内的 `<sandboxBase>/.zcode/tmp`——
+  与应用数据同文件系统，卸载即随沙箱清空；启动时按 `0700` 创建；只对 host（agent）和终端生效，
+  main 保持原值；`TMPDIR` 进 `SHELL_EXPORT_SKIP_KEYS`。
 - socket：AF_UNIX 路径型 bind 在 `/storage/Users` 被虚拟化层拦（EPERM），所以 socket 不跟 TMPDIR
   走。host 引导另建 `/data/storage/el2/base/files/tmp`，经 `ZCODE_OHOS_SOCKET_DIR` 下发，
-  node-repl broker 优先用它；其余 tmpdir 用法还是文件操作，留在真实 home。
+  node-repl broker 优先用它。
 
 ### 8. 缺 `/usr/bin/env`：用 exec shim 改写 shebang
 
@@ -122,7 +158,7 @@ host 引导 ── 有快照：PATH 整体替换 + 用户键覆盖；无快照�
 - 应用内终端的 PATH 钉扎：broker 在 `-il`/`-ilc` 两处 spawn 的 env 里设 `ZDOTDIR=<垫片>` 与
   `ZCODE_OHOS_REAL_ZDOTDIR`；垫片（应用沙箱 `zcode-terminal/zdotdir/`，main 按当前桥目录重建）
   逐个启动文件接力：用户的 `.zshenv`/`.zprofile`/`.zshrc`/`.zlogin` 照常执行（期间看到真实
-  `ZDOTDIR`），最后 `.zlogin` 把 `<realHome>/.zcode/bridge/bin` 去重后前置到 `PATH` 最前，再还原
+  `ZDOTDIR`），最后 `.zlogin` 把 `<sandboxBase>/.zcode/bridge/bin` 去重后前置到 `PATH` 最前，再还原
   `ZDOTDIR`。用户 rc 重算的 `PATH` 顺序不影响终端里的 `hdc`；垫片内容与开关见
   [impl-07](impl-07-设备通道与调试.md)。
 
@@ -154,11 +190,13 @@ host 引导 ── 有快照：PATH 整体替换 + 用户键覆盖；无快照�
   「属主 == 进程 uid」→ `Bad owner or permissions`；rc 里的 `ssh -F` alias 不在 env 里，
   spawn 出来的子进程继承不到。
 - 原因二：host rootfs 视图里没有 `/usr/bin/ssh`。
-- 做法：引导时在 `<realHome>/.zcode/bridge/bin/` 生成 `ssh`、`scp` wrapper（幂等；存在
-  `~/.ssh/config` 才生成；和用户自己的 bin 隔离；`.zcode/bin`（非桥目录）里带生成标记的 wrapper 会被清理，
-  用户自己放的文件不动）。候选链 = `/usr/bin` → `/bin` → 运行时 PATH（登录快照，排除 wrapper
-  自身目录），统一追加 `-F <realHome>/.ssh/config`；wrapper 目录前置进 PATH，遮蔽系统 ssh。
-- 边界：zcode 自身的远程连接走 ssh2 + `ssh -G -F`（`sshConfigAlias.ts`），不受这个坑影响。
+- 做法：引导时在沙箱内的 `<sandboxBase>/.zcode/bridge/bin/` 生成 `ssh`、`scp` wrapper（幂等；
+  真实 home 的 `~/.ssh/config` 可读时才生成——读不到可能是没有全盘权限，也可能用户没有 ssh 配置，
+  两种情况都不生成，避免掩盖「未配置」；和用户自己的 bin 隔离）。候选链 = `/usr/bin` → `/bin` →
+  运行时 PATH（登录快照，排除 wrapper 自身目录），统一追加 `-F <realHome>/.ssh/config`；
+  wrapper 目录前置进 PATH，遮蔽系统 ssh。
+- 边界：wrapper 与它指向的 config 分处两地——wrapper 写沙箱，config 读真实 home（只读输入源）。
+  zcode 自身的远程连接走 ssh2 + `ssh -G -F`（`sshConfigAlias.ts`），不受这个坑影响。
 
 ### 13. 平台身份与「不能同步 spawn」
 

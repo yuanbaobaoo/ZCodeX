@@ -26,7 +26,7 @@ import {
 
 // impl-07：zcode 自身子进程里的 hdc 统一走随包 hdc-direct；devecocli 用镜像 CLT 根。
 
-function makeHome(): string {
+function makeSandboxBase(): string {
   return mkdtempSync(join(tmpdir(), "zcode-ohos-bridge-"));
 }
 
@@ -58,7 +58,7 @@ function makeFakeClt(): string {
   writeFileSync(join(clt, "ohpm", "lib", "index.js"), "module.exports = {};\n", "utf8");
   writeFileSync(
     join(clt, "hvigor", "bin", "hvigorw.js"),
-    "// hvigorw bundle\nrequire(\"node:fs\");\n",
+    '// hvigorw bundle\nrequire("node:fs");\n',
     "utf8",
   );
   writeFileSync(join(clt, "hvigor", "lib", "index.js"), "module.exports = {};\n", "utf8");
@@ -81,10 +81,10 @@ function isRealDir(path: string): boolean {
 }
 
 test("ensureOhosHdcDirectLauncher: hdc 与 hdc-direct 同门禁，hdc 转发到 hdc-direct", () => {
-  const home = makeHome();
+  const base = makeSandboxBase();
   try {
-    const binDir = ensureOhosHdcDirectLauncher(home);
-    assert.equal(binDir, ohosSshWrapperBinDir(home));
+    const binDir = ensureOhosHdcDirectLauncher(base, undefined);
+    assert.equal(binDir, ohosSshWrapperBinDir(base));
     const hdcPath = join(binDir as string, "hdc");
     const directPath = join(binDir as string, "hdc-direct");
     assert.equal(existsSync(directPath), true);
@@ -97,29 +97,29 @@ test("ensureOhosHdcDirectLauncher: hdc 与 hdc-direct 同门禁，hdc 转发到 
     // hdc 只是转发器：随包 CLI 路径与 node 解析留在 hdc-direct 里。
     assert.doesNotMatch(content, /node-runtime|command -v node/u);
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true });
   }
 });
 
 test("ensureOhosHdcDirectLauncher: 桥目录不可建时两个启动器都不生成", () => {
-  const home = makeHome();
+  const base = makeSandboxBase();
   try {
     // .zcode 被普通文件占住：桥目录建不出来。
-    writeFileSync(join(home, ".zcode"), "blocked", "utf8");
-    assert.equal(ensureOhosHdcDirectLauncher(home), undefined);
-    assert.equal(existsSync(join(home, ".zcode", "bridge", "bin", "hdc")), false);
-    assert.equal(existsSync(join(home, ".zcode", "bridge", "bin", "hdc-direct")), false);
+    writeFileSync(join(base, ".zcode"), "blocked", "utf8");
+    assert.equal(ensureOhosHdcDirectLauncher(base, undefined), undefined);
+    assert.equal(existsSync(join(base, ".zcode", "bridge", "bin", "hdc")), false);
+    assert.equal(existsSync(join(base, ".zcode", "bridge", "bin", "hdc-direct")), false);
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true });
   }
 });
 
 test("ensureOhosDevecocliCltMirror: 5 条被校验路径真实物化，其余条目链接到真实 CLT", () => {
-  const home = makeHome();
+  const base = makeSandboxBase();
   const clt = makeFakeClt();
   try {
-    const root = ensureOhosDevecocliCltMirror(home, clt);
-    assert.equal(root, ohosDevecocliCltMirrorDir(home));
+    const root = ensureOhosDevecocliCltMirror(base, clt);
+    assert.equal(root, ohosDevecocliCltMirrorDir(base));
     const mirror = root as string;
     // node/ohpm/hvigor 及其 bin 必须是真实目录：链接会让 realpath 落回真实 CLT。
     for (const name of ["node", "node/bin", "ohpm", "ohpm/bin", "hvigor", "hvigor/bin"]) {
@@ -219,22 +219,22 @@ test("ensureOhosDevecocliCltMirror: 5 条被校验路径真实物化，其余条
     const content = readFileSync(forwarder, "utf8");
     assert.match(
       content,
-      new RegExp(`exec "${join(ohosSshWrapperBinDir(home), "hdc-direct")}" "\\$@"`, "u"),
+      new RegExp(`exec "${join(ohosSshWrapperBinDir(base), "hdc-direct")}" "\\$@"`, "u"),
     );
     // 版本与 apiVersion 全部来自真实 CLT，镜像里没有硬编码版本号
     assert.equal(readFileSync(join(mirror, "version.txt"), "utf8"), "# Version: 26.0.0\n");
     assert.doesNotMatch(content, /26\.0\.0|apiVersion/u);
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true });
     rmSync(clt, { recursive: true, force: true });
   }
 });
 
 test("ensureOhosDevecocliCltMirror: 幂等重建，跟随真实 CLT 增删与内容变化", () => {
-  const home = makeHome();
+  const base = makeSandboxBase();
   const clt = makeFakeClt();
   try {
-    const first = ensureOhosDevecocliCltMirror(home, clt) as string;
+    const first = ensureOhosDevecocliCltMirror(base, clt) as string;
     const forwarder = join(first, "sdk", "default", "openharmony", "toolchains", "hdc");
     const nodeWrapper = join(first, "node", "bin", "node");
     const hvigorCopy = join(first, "hvigor", "bin", "hvigorw.js");
@@ -244,7 +244,7 @@ test("ensureOhosDevecocliCltMirror: 幂等重建，跟随真实 CLT 增删与内
     for (const path of [forwarder, nodeWrapper, hvigorCopy]) {
       utimesSync(path, stamp, stamp);
     }
-    assert.equal(ensureOhosDevecocliCltMirror(home, clt), first);
+    assert.equal(ensureOhosDevecocliCltMirror(base, clt), first);
     assert.equal(readFileSync(forwarder, "utf8"), before, "重复调用不重写转发器");
     for (const path of [nodeWrapper, hvigorCopy]) {
       assert.equal(statSync(path).mtimeMs, stamp.getTime(), `重复调用不重写 ${path}`);
@@ -252,7 +252,7 @@ test("ensureOhosDevecocliCltMirror: 幂等重建，跟随真实 CLT 增删与内
 
     // 真实 CLT 的 hvigorw.js 内容变化：镜像副本跟着更新
     writeFileSync(join(clt, "hvigor", "bin", "hvigorw.js"), "// hvigorw bundle v2\n", "utf8");
-    ensureOhosDevecocliCltMirror(home, clt);
+    ensureOhosDevecocliCltMirror(base, clt);
     assert.equal(
       readFileSync(hvigorCopy).equals(readFileSync(join(clt, "hvigor", "bin", "hvigorw.js"))),
       true,
@@ -262,7 +262,7 @@ test("ensureOhosDevecocliCltMirror: 幂等重建，跟随真实 CLT 增删与内
     // 真实 CLT 换到新路径（升级装到新目录）：包装脚本改成新的 node 路径
     const upgraded = makeFakeClt();
     try {
-      assert.equal(ensureOhosDevecocliCltMirror(home, upgraded), first);
+      assert.equal(ensureOhosDevecocliCltMirror(base, upgraded), first);
       assert.equal(
         readFileSync(nodeWrapper, "utf8").includes(
           `exec "${join(upgraded, "node", "bin", "node")}" "$@"`,
@@ -277,7 +277,7 @@ test("ensureOhosDevecocliCltMirror: 幂等重建，跟随真实 CLT 增删与内
     // 真实 CLT 新增条目：下一次重建补链接
     mkdirSync(join(clt, "jbr"), { recursive: true });
     mkdirSync(join(clt, "node", "include"), { recursive: true });
-    ensureOhosDevecocliCltMirror(home, clt);
+    ensureOhosDevecocliCltMirror(base, clt);
     assert.equal(isSymlinkTo(join(first, "jbr"), join(clt, "jbr")), true);
     assert.equal(
       isSymlinkTo(join(first, "node", "include"), join(clt, "node", "include")),
@@ -289,66 +289,66 @@ test("ensureOhosDevecocliCltMirror: 幂等重建，跟随真实 CLT 增删与内
     rmSync(join(clt, "jbr"), { recursive: true, force: true });
     rmSync(join(clt, "node", "include"), { recursive: true, force: true });
     writeFileSync(join(first, "stale.txt"), "x", "utf8");
-    ensureOhosDevecocliCltMirror(home, clt);
+    ensureOhosDevecocliCltMirror(base, clt);
     assert.equal(existsSync(join(first, "jbr")), false);
     assert.equal(existsSync(join(first, "node", "include")), false);
     assert.equal(existsSync(join(first, "stale.txt")), false);
 
     // 真实 CLT 升级后版本随链接变化，代码里没有版本常量
     writeFileSync(join(clt, "version.txt"), "# Version: 30.0.0\n", "utf8");
-    ensureOhosDevecocliCltMirror(home, clt);
+    ensureOhosDevecocliCltMirror(base, clt);
     assert.equal(readFileSync(join(first, "version.txt"), "utf8"), "# Version: 30.0.0\n");
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true });
     rmSync(clt, { recursive: true, force: true });
   }
 });
 
 test("ensureOhosDevecocliCltMirror: 真实 CLT 不可用时安静跳过", () => {
-  const home = makeHome();
+  const base = makeSandboxBase();
   try {
-    assert.equal(ensureOhosDevecocliCltMirror(home, undefined), undefined);
-    assert.equal(ensureOhosDevecocliCltMirror(home, "  "), undefined);
-    assert.equal(ensureOhosDevecocliCltMirror(home, join(home, "missing-clt")), undefined);
+    assert.equal(ensureOhosDevecocliCltMirror(base, undefined), undefined);
+    assert.equal(ensureOhosDevecocliCltMirror(base, "  "), undefined);
+    assert.equal(ensureOhosDevecocliCltMirror(base, join(base, "missing-clt")), undefined);
     // 自己就是镜像根：不能给自己建链接
-    assert.equal(ensureOhosDevecocliCltMirror(home, ohosDevecocliCltMirrorDir(home)), undefined);
-    assert.equal(existsSync(ohosDevecocliCltMirrorDir(home)), false);
+    assert.equal(ensureOhosDevecocliCltMirror(base, ohosDevecocliCltMirrorDir(base)), undefined);
+    assert.equal(existsSync(ohosDevecocliCltMirrorDir(base)), false);
     // sdk/default/openharmony 不可读：同样不生成镜像根
     const brokenClt = makeFakeClt();
     try {
       rmSync(join(brokenClt, "sdk", "default", "openharmony"), { recursive: true, force: true });
-      assert.equal(ensureOhosDevecocliCltMirror(home, brokenClt), undefined);
-      assert.equal(existsSync(ohosDevecocliCltMirrorDir(home)), false);
+      assert.equal(ensureOhosDevecocliCltMirror(base, brokenClt), undefined);
+      assert.equal(existsSync(ohosDevecocliCltMirrorDir(base)), false);
     } finally {
       rmSync(brokenClt, { recursive: true, force: true });
     }
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true });
   }
 });
 
 test("ensureOhosDevecocliCltMirror: 真实 CLT 缺被校验文件时整体跳过，不留半成品", () => {
   for (const relative of ["node/bin/node", "ohpm/bin/pm-cli.js", "hvigor/bin/hvigorw.js"]) {
-    const home = makeHome();
+    const base = makeSandboxBase();
     const clt = makeFakeClt();
     try {
       rmSync(join(clt, ...relative.split("/")));
-      assert.equal(ensureOhosDevecocliCltMirror(home, clt), undefined, relative);
-      assert.equal(existsSync(ohosDevecocliCltMirrorDir(home)), false, relative);
+      assert.equal(ensureOhosDevecocliCltMirror(base, clt), undefined, relative);
+      assert.equal(existsSync(ohosDevecocliCltMirrorDir(base)), false, relative);
     } finally {
-      rmSync(home, { recursive: true, force: true });
+      rmSync(base, { recursive: true, force: true });
       rmSync(clt, { recursive: true, force: true });
     }
   }
 });
 
 test("ensureOhosDevecocliLauncher: 所有子命令都覆盖两个 CLT 变量，并留回退开关", () => {
-  const home = makeHome();
+  const base = makeSandboxBase();
   const clt = makeFakeClt();
   try {
-    const mirrorRoot = ensureOhosDevecocliCltMirror(home, clt) as string;
-    const binDir = ensureOhosDevecocliLauncher(home, mirrorRoot);
-    assert.equal(binDir, ohosSshWrapperBinDir(home));
+    const mirrorRoot = ensureOhosDevecocliCltMirror(base, clt) as string;
+    const binDir = ensureOhosDevecocliLauncher(base, mirrorRoot);
+    assert.equal(binDir, ohosSshWrapperBinDir(base));
     const content = readFileSync(join(binDir as string, "devecocli"), "utf8");
     assert.equal(content.includes(`COMMAND_LINE_TOOL_PATH="${mirrorRoot}"`), true);
     assert.equal(content.includes(`DEVECO_CLI_CLT_PATH="${mirrorRoot}"`), true);
@@ -358,13 +358,13 @@ test("ensureOhosDevecocliLauncher: 所有子命令都覆盖两个 CLT 变量，�
     assert.doesNotMatch(content, /device\|log\|ui|\bcase\b/u);
     assert.match(content, /exit 127/u);
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true });
     rmSync(clt, { recursive: true, force: true });
   }
 });
 
 test("applyOhosUserShellEnvToProcessEnv: 桥目录前置 PATH，镜像根按环境 CLT 生成", () => {
-  const home = makeHome();
+  const base = makeSandboxBase();
   const clt = makeFakeClt();
   const saved = {
     PATH: process.env.PATH,
@@ -375,31 +375,30 @@ test("applyOhosUserShellEnvToProcessEnv: 桥目录前置 PATH，镜像根按环�
     HDC_KEY_DIR: process.env.HDC_KEY_DIR,
   };
   try {
-    process.env.ZCODE_OHOS_REAL_HOME = home;
     process.env.COMMAND_LINE_TOOL_PATH = clt;
     delete process.env.DEVECO_CLI_CLT_PATH;
     delete process.env.ZCODE_OHOS_HDC_BRIDGE;
     process.env.PATH = "/snapshot/bin:/usr/bin";
 
-    applyOhosUserShellEnvToProcessEnv();
-    const binDir = ohosSshWrapperBinDir(home);
+    applyOhosUserShellEnvToProcessEnv(() => {}, base);
+    const binDir = ohosSshWrapperBinDir(base);
     assert.equal(process.env.PATH, `${binDir}:/snapshot/bin:/usr/bin`, "桥目录前置");
-    assert.equal(process.env.HDC_KEY_DIR, join(home, ".zcode", "bridge", "hdc"));
+    assert.equal(process.env.HDC_KEY_DIR, join(base, ".zcode", "bridge", "hdc"));
     assert.equal(existsSync(join(binDir, "hdc")), true);
     assert.equal(existsSync(join(binDir, "devecocli")), true);
-    assert.equal(existsSync(join(ohosDevecocliCltMirrorDir(home), "node")), true);
+    assert.equal(existsSync(join(ohosDevecocliCltMirrorDir(base), "node")), true);
   } finally {
     for (const [name, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    rmSync(home, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true });
     rmSync(clt, { recursive: true, force: true });
   }
 });
 
 test("applyOhosUserShellEnvToProcessEnv: 镜像根建不出来时清掉 devecocli 启动器与陈旧镜像根", () => {
-  const home = makeHome();
+  const base = makeSandboxBase();
   const clt = makeFakeClt();
   const saved = {
     PATH: process.env.PATH,
@@ -410,42 +409,41 @@ test("applyOhosUserShellEnvToProcessEnv: 镜像根建不出来时清掉 devecocl
     HDC_KEY_DIR: process.env.HDC_KEY_DIR,
   };
   try {
-    process.env.ZCODE_OHOS_REAL_HOME = home;
     process.env.COMMAND_LINE_TOOL_PATH = clt;
     delete process.env.DEVECO_CLI_CLT_PATH;
     delete process.env.ZCODE_OHOS_HDC_BRIDGE;
     process.env.PATH = "/snapshot/bin:/usr/bin";
 
     // 首次启动：镜像根与 devecocli 启动器都建出来
-    applyOhosUserShellEnvToProcessEnv();
-    const binDir = ohosSshWrapperBinDir(home);
+    applyOhosUserShellEnvToProcessEnv(() => {}, base);
+    const binDir = ohosSshWrapperBinDir(base);
     assert.equal(existsSync(join(binDir, "devecocli")), true);
-    assert.equal(existsSync(join(ohosDevecocliCltMirrorDir(home), "node", "bin", "node")), true);
+    assert.equal(existsSync(join(ohosDevecocliCltMirrorDir(base), "node", "bin", "node")), true);
 
     // 真实 CLT 失效：镜像根建不出来时，上一次的启动器与镜像根必须一起清掉，
     // 否则 devecocli 被指向与当前真实 CLT 不匹配的镜像（impl-07）。
     rmSync(join(clt, "node", "bin", "node"), { force: true });
     process.env.PATH = "/snapshot/bin:/usr/bin";
-    applyOhosUserShellEnvToProcessEnv();
+    applyOhosUserShellEnvToProcessEnv(() => {}, base);
     assert.equal(existsSync(join(binDir, "devecocli")), false, "devecocli 启动器被清理");
-    assert.equal(existsSync(ohosDevecocliCltMirrorDir(home)), false, "陈旧镜像根被清理");
+    assert.equal(existsSync(ohosDevecocliCltMirrorDir(base)), false, "陈旧镜像根被清理");
     // 桥本身与密钥目录不受影响
     assert.equal(existsSync(join(binDir, "hdc")), true, "hdc 启动器保留");
     assert.equal(existsSync(join(binDir, "hdc-direct")), true, "hdc-direct 启动器保留");
     assert.equal(process.env.PATH, `${binDir}:/snapshot/bin:/usr/bin`, "PATH 仍前置桥目录");
-    assert.equal(process.env.HDC_KEY_DIR, join(home, ".zcode", "bridge", "hdc"));
+    assert.equal(process.env.HDC_KEY_DIR, join(base, ".zcode", "bridge", "hdc"));
   } finally {
     for (const [name, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    rmSync(home, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true });
     rmSync(clt, { recursive: true, force: true });
   }
 });
 
 test("applyOhosUserShellEnvToProcessEnv: ZCODE_OHOS_HDC_BRIDGE=0 不生成并清理既有产物", () => {
-  const home = makeHome();
+  const base = makeSandboxBase();
   const clt = makeFakeClt();
   const saved = {
     PATH: process.env.PATH,
@@ -456,28 +454,27 @@ test("applyOhosUserShellEnvToProcessEnv: ZCODE_OHOS_HDC_BRIDGE=0 不生成并清
     HDC_KEY_DIR: process.env.HDC_KEY_DIR,
   };
   try {
-    process.env.ZCODE_OHOS_REAL_HOME = home;
     process.env.COMMAND_LINE_TOOL_PATH = clt;
     process.env.PATH = "/snapshot/bin:/usr/bin";
     delete process.env.ZCODE_OHOS_HDC_BRIDGE;
-    applyOhosUserShellEnvToProcessEnv();
-    const binDir = ohosSshWrapperBinDir(home);
+    applyOhosUserShellEnvToProcessEnv(() => {}, base);
+    const binDir = ohosSshWrapperBinDir(base);
     assert.equal(existsSync(join(binDir, "hdc")), true);
 
     process.env.ZCODE_OHOS_HDC_BRIDGE = "0";
     process.env.PATH = "/snapshot/bin:/usr/bin";
-    applyOhosUserShellEnvToProcessEnv();
+    applyOhosUserShellEnvToProcessEnv(() => {}, base);
     assert.equal(existsSync(join(binDir, "hdc")), false, "hdc 启动器被清理");
     assert.equal(existsSync(join(binDir, "hdc-direct")), false, "hdc-direct 启动器被清理");
     assert.equal(existsSync(join(binDir, "devecocli")), false, "devecocli 启动器被清理");
-    assert.equal(existsSync(ohosDevecocliCltMirrorDir(home)), false, "镜像根被清理");
+    assert.equal(existsSync(ohosDevecocliCltMirrorDir(base)), false, "镜像根被清理");
     assert.equal(process.env.PATH, "/snapshot/bin:/usr/bin", "不再前置桥目录");
   } finally {
     for (const [name, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    rmSync(home, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true });
     rmSync(clt, { recursive: true, force: true });
   }
 });

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getZCodeDataRootDir, setDataBaseDir } from "@zcode/services/node";
+import { guardOhosDataBaseDir } from "@zcode/services/ohos-dev-data-root";
 import { ZCODE_CREDENTIALS_FILE_ENV } from "@zcode/shared/credential-security";
 
 // 跟随数据根（impl-08）：开发包的数据根不是 {HOME}/.zcode，仍读同一处的设置。
@@ -47,7 +48,11 @@ export function applyEarlyDataBaseDirBootstrap(): string | null {
   if (dataBaseDir) {
     // 启动早期就把 dataBaseDir 注入进来，避免 logger / crashReporter 先按默认 HOME 建目录，
     // 导致后续再切换到自定义目录时，日志和 crash dump 落在两套路径里。
-    setDataBaseDir(dataBaseDir);
+    // OHOS（impl-03 §4）：数据根恒为应用沙箱，自定义数据目录设置不生效（命中即告警）。
+    const guard = guardOhosDataBaseDir(dataBaseDir, { source: "setting" });
+    if (!guard.ignored) {
+      setDataBaseDir(dataBaseDir);
+    }
   }
   return dataBaseDir;
 }
