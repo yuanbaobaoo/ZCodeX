@@ -1,7 +1,17 @@
 import { existsSync } from "node:fs";
-import { delimiter } from "node:path";
-import { buildZCodeToolEnvPassthroughEnv, sanitizeZCodeRuntimeEnvInPlace } from "@zcode/shared";
-import { appendPathEntries, buildRuntimeToolEnvPatch } from "./runtimeToolResolver.js";
+import { dirname } from "node:path";
+import {
+  buildZCodeToolEnvPassthroughEnv,
+  getRuntimeToolRuntime,
+  sanitizeZCodeRuntimeEnvInPlace,
+  type RuntimeToolId,
+} from "@zcode/shared";
+import {
+  buildRuntimeToolEnvPatch,
+  composePathEntryGroups,
+  partitionPathEntriesByOwner,
+  resolveAppOwnedPathRoots,
+} from "./runtimeToolResolver.js";
 import {
   buildShellBootstrapPath,
   captureLoginShellEnvSnapshot,
@@ -168,18 +178,31 @@ export function buildRuntimeProcessEnvPatch(
     ...normalizedBaseEnv,
     ...loginShellEnvPatch,
   });
-  const runtimeToolEnvPatch = buildRuntimeToolEnvPatch(["bfs", "ripgrep", "ugrep"], {
-    ...normalizedBaseEnv,
-    PATH: undefined,
-  });
-
-  const runtimeToolPathEntries = runtimeToolEnvPatch.PATH?.split(delimiter).filter(Boolean) ?? [];
+  const runtimeToolIds: readonly RuntimeToolId[] = ["bfs", "ripgrep", "ugrep"];
   // 远端 server 可能由非交互 SSH /bin/sh 启动，原始 PATH 只有系统目录；
   // login shell 探测失败时如果继续沿用该 PATH，后续 mcp/list 的 app-server 直接 spawn("npx")
   // 会找不到 Homebrew/NVM 里的 npx。POSIX 下把 bootstrap PATH 也作为最终兜底，而不是只用于探测。
   const fallbackPathBase =
     platform === "win32" ? normalizedBaseEnv.PATH : buildShellBootstrapPath(normalizedBaseEnv.PATH);
   const pathBase = loginShellPath ?? fallbackPathBase;
+  // 应用自有目录（随包桥目录、预装工具 binDir）必须排在任何用户目录之前：工具目录注入只把
+  // 用户目录往后压，不得让用户目录越过它们（impl-03 §23）。
+  const appOwnedRoots = resolveAppOwnedPathRoots(normalizedBaseEnv);
+  const { appOwned, rest } = partitionPathEntriesByOwner(pathBase, appOwnedRoots);
+  // 工具解析用的 PATH 与最终 PATH 同源（= 最终 PATH 里工具目录之前的那一段）：
+  // 解析结果与 Agent Bash 里实际执行的命令保持一致。
+  const toolResolutionEnv: NodeJS.ProcessEnv = {
+    ...normalizedBaseEnv,
+    PATH: composePathEntryGroups([appOwned, rest]),
+  };
+  const runtimeToolEnvPatch = buildRuntimeToolEnvPatch(runtimeToolIds, toolResolutionEnv);
+
+  // 工具目录取解析结果里的二进制目录（不从 PATH 里拆）：这些目录会排到最终 PATH 的
+  // 用户目录之前，让 ZCODE_*_BINARY 与 Agent Bash 里实际执行的 rg / bfs / ugrep 指向同一个二进制。
+  const runtimeToolPathEntries = runtimeToolIds
+    .map((toolId) => runtimeToolEnvPatch[getRuntimeToolRuntime(toolId).binaryEnvVar])
+    .filter((binaryPath): binaryPath is string => Boolean(binaryPath))
+    .map((binaryPath) => dirname(binaryPath));
   const envPatch: Record<string, string> = {
     ...loginShellEnvPatch,
     ...toolEnvPassthroughPatch,
@@ -190,18 +213,27 @@ export function buildRuntimeProcessEnvPatch(
     ...PYTHON_UTF8_ENV_PATCH,
   };
 
-  if (platform === "win32") {
-    const windowsNodePaths = options.windowsNodePaths ?? resolveWindowsNodePaths(normalizedBaseEnv);
-    runtimeToolPathEntries.push(...windowsNodePaths);
-  }
+  // Windows 的 Node 路径保持末位（系统 PATH 里的 node 优先），与工具目录分开处理。
+  const windowsNodePathEntries =
+    platform === "win32"
+      ? (options.windowsNodePaths ?? resolveWindowsNodePaths(normalizedBaseEnv))
+      : [];
 
   const shouldSetPath =
     Boolean(loginShellPath) ||
     runtimeToolPathEntries.length > 0 ||
+    windowsNodePathEntries.length > 0 ||
     (platform === "win32" && Boolean(normalizedBaseEnv.PATH)) ||
     (platform !== "win32" && pathBase !== normalizedBaseEnv.PATH);
   if (shouldSetPath) {
-    const nextPath = appendPathEntries(pathBase, runtimeToolPathEntries);
+    // 最终 PATH：应用自有目录 → 工具目录 → 其余目录。应用自有目录恒在最前，用户目录排不到
+    // 它们前面；工具目录仍在用户目录之前，PATH 里解析到的二进制与 ZCODE_*_BINARY 指向同一个。
+    const nextPath = composePathEntryGroups([
+      appOwned,
+      runtimeToolPathEntries,
+      rest,
+      windowsNodePathEntries,
+    ]);
     if (nextPath) {
       envPatch.PATH = nextPath;
     }

@@ -43,6 +43,8 @@ export interface InternalExecutionRunOptions extends ExecutionRunOptions {
     onExit?: () => void;
   };
   onPersistedLimit?: () => void;
+  /** 超时的原因文案（覆盖通用的「Command timed out after …」）。 */
+  timeoutFailureMessage?: string;
   sharePersistedOutputLimitAcrossStreams?: boolean;
   shouldStopOnPersistedLimit?: () => boolean;
   shouldRetainExecutionAfterRootExit?: () => boolean;

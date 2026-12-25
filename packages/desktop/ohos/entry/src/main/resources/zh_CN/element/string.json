@@ -33,6 +33,10 @@
       "value": "打开新窗口"
     },
     {
+      "name": "read_write_user_file",
+      "value": "访问并修改用户目录下的文件（home、Documents 与 Download）"
+    },
+    {
       "name": "computer_control",
       "value": "注入输入事件以控制本设备（电脑控制）"
     },

@@ -122,11 +122,42 @@ P1 用「单应用前台」逼近 mac / win 上的 PiP 隔离：
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `app_ref` 才是 SDK 字段  | 解析顺序 `app_ref` → `app` / `app_id` / `target_app`；`{name}` 走内置别名（default browser / browser / 浏览器 → `com.huawei.hmos.browser`）                           | 只读 `app` 系列会丢失 `app_ref`，`get_app_state` 落在伪桌面                                                                                   |
 | 拉起用 launcher want     | `{bundleName, action:"ohos.want.action.home", entities:["entity.system.home"]}`，失败再回退显式 `EntryAbility`；系统设置直接传 `com.huawei.hmos.settings.MainAbility` | 真机实证：浏览器用显式 `EntryAbility` 报 ability not found；系统设置没有 launcher want 入口，bundle-only 报 16000019，显式 MainAbility 可拉起 |
-| 不枚举应用               | `list_apps` 返回伪桌面加内置候选（浏览器 / Chromium / 设置 / 文件 / 记事本 / 计算器），并明示"非完整列表"                                                             | 公开 SDK 没有 bundle 列表 API：`getAllBundleInfo` 不存在，`getVisibleWindowInfo` 要 `VISIBLE_WINDOW_INFO`（201）。宁可给候选，不编造应用      |
-| 文本输入默认走剪贴板     | `type` 与 `paste` 都落 `paste` op（pasteboard + KEYCODE_PASTE，Ctrl+V 兜底），ASCII 也一样                                                                            | KeyCode 注入会被输入法截获：真机实证地址栏只落下 `wwwbai`、候选 `bai'du'com`。只有显式 `strategy:"event"` 才逐字符发 KeyCode                  |
+| 形似包名直接放行         | 形似包名（至少两段、点分隔、段首字母）的 `bundle_id` / `{name}` 直接作为拉起目标，不做白名单校验；注册表里声明了入口的目标继续带 ability                              | 公开 SDK 没有 bundle 枚举 API，注册表只有内置候选；新装应用只能按包名绑定（见 §7.1）                                                          |
+| 拉起失败映射成结论       | `startAbility` 回 `16000001` / `16000019` 时对模型报 `app_not_found`；平台原始码只留在 ArkTS 侧 hilog                                                                 | 模型要的是「这个包拉不起来」的结论，不是平台数字（见 §7.1）                                                                                   |
+| 不枚举应用               | `list_apps` 返回伪桌面加内置候选（浏览器 / Chromium / 设置 / 文件 / 记事本 / 计算器），并明示「非完整列表」与 `hdc-direct shell 'bm dump -a'` 的查法                  | 公开 SDK 没有 bundle 列表 API：`getAllBundleInfo` 不存在，`getVisibleWindowInfo` 要 `VISIBLE_WINDOW_INFO`（201）。宁可给候选，不编造应用      |
+| 文本输入默认走剪贴板     | `type` 与 `paste` 都落 `paste` op（剪贴板 + 粘贴键，Ctrl+V 兜底）；落地判定为「没落进输入框」时用原始键通道补发一次                                                   | 输入法会截获键注入与粘贴键，两条通道都可能不落进输入框；投递链按「判定 → 兜底 → 如实上报」走，不假装成功（见 §7.2）                           |
 | 键名兼容 mac 写法        | `Control_L` / `Shift_L` / `Alt_L` / `Meta_L` / `Cmd_L` 归一成 `ctrl_left` / `shift_left` / `alt_left` / `meta_left`；`Return` / `Esc` / `Del` 同样归一                | 模型习惯 mac 命名                                                                                                                             |
 | 没有 AX 也返回可动作状态 | `get_app_state` 恒返回 visual mode 加截图，附带 `display`、`windows`（窗口矩形）与 `target_window`                                                                    | 缺 elements / window 时客户端会把结果拒掉；`getApp()` 不能因此失败                                                                            |
 | 状态给真实值             | `bridge_alive` 读 token / status 文件；`screen_recording` 用最近一次截图结果；截图结果补 `width` / `height`                                                           | 面板上的状态要能对上现实                                                                                                                      |
+
+### 7.1 应用绑定与拉起
+
+- **注册表**：公开 SDK 没有 bundle 枚举 API（`getAllBundleInfo` 不存在，`queryAbilityInfo` 要系统权限），注册表只保留真机确认过的启动入口作为「可拉起候选」，不冒充完整应用列表。
+- **按名绑定**：`app_ref` / `app` / `app_id` / `target_app` / `bundle_id` 给出的值只要形似包名（至少两段、点分隔、段首字母）就作为拉起目标，不做白名单校验；新装应用因此能按包名直接绑定。
+- **显示名**：先查内置别名（`default browser` / `browser` / `浏览器` → `com.huawei.hmos.browser`，`harmonyos desktop` → 伪桌面）；别名未命中且不像包名时报 `invalid_request`，并指引用 `hdc-direct shell 'bm dump -a'` 查包名。
+- **ability 特例**：注册表里声明了入口的目标继续带 ability（系统设置 `com.huawei.hmos.settings.MainAbility`）；其余目标走 launcher want（`action=home` + `entity.system.home`），系统拒绝后再回退显式 `EntryAbility`。
+- **失败结论**：拉起被系统拒绝（`16000001` 指定的 ability 不存在 / `16000019` 没有匹配的 ability）时对模型报 `app_not_found`；平台原始码只留在 ArkTS 侧 hilog，不进模型上下文。
+- **查包名**：`list_apps` 的 note 指明用 `hdc-direct shell 'bm dump -a'` 枚举包名，再按 `get_app_state({app_ref:{bundle_id:'<bundle>'}})` 绑定。
+
+### 7.2 输入通道与兜底链
+
+| 通道       | 承载方式                                    | 适用             | 已知限制                                        |
+| ---------- | ------------------------------------------- | ---------------- | ----------------------------------------------- |
+| 剪贴板粘贴 | pasteboard 写入 + 系统粘贴键（Ctrl+V 兜底） | 任意文本，含中文 | 部分输入法的 IME 层吞掉粘贴键，文本不落进输入框 |
+| 原始键事件 | 逐字符 `key_down` / `key_up`                | 仅 US 布局 ASCII | 非 ASCII 表达不了；拼音输入法会吞掉字符分隔符   |
+
+投递链：
+
+1. `type` / `paste` 先走剪贴板粘贴通道；`strategy:"event"` 显式指定原始键通道。
+2. ArkTS 侧投递后给出落地判定：`detected`（屏幕出现变化）/ `not_detected`（屏幕无变化，文本没落进输入框）/ `unverified`（取不到判定依据，例如截屏权限缺失）。
+3. 判定为 `not_detected` 时，ArkTS 侧在回执里带上可执行兜底（原始键通道 + 原文），由 Node 侧补发一次。判定依据缺失时按已送达处理，不重复写入同一段文本。
+4. 原文非 ASCII 时没有可用的键通道，投递判为失败并如实上报（`input_not_delivered`，`action_sent:false`），由模型改走应用自带的粘贴菜单或改输 ASCII。
+
+跨输入法版本差异：落地判定只有「屏幕有没有变」这一条代理信号（公开 SDK 读不到别的应用的输入框内容），输入法弹出候选窗同样会让屏幕变化，因此 `detected` 只表示屏幕有变化，不表示文本正确；判定缺失一律按未判定上报。
+
+### 7.3 控件树现状
+
+公开 SDK 拿不到别的应用的无障碍树，`get_app_state` 的 `elements` 恒为空，状态形态是 visual mode：截图 + 全屏坐标操作。窗口布局只有矩形没有身份，`windows` / `target_window_rect` 只作诊断与视觉参照，不做坐标偏移。`perform_action` / `set_value` / `select_text` 需要控件树，保持报错并给出可读原因与替代路径（点坐标 + `type` / `paste`）。
 
 **发布时注意**：CUA 的工具面由 `node-repl-host` 插件的 `dist/mcp/server.js` 携带（`@zcode/zcode-cua` 构建时被打进这个 bundle）。只改 `packages/zcode-cua` 不会进 HAP，必须同时重建 `@zcode/node-repl-host`。设备插件缓存按 `dist/build-identity.json` 比较：该文件记录 `cuaHelperBuildId` 和 `server.js` 的 SHA-256，内容变化就重新 seed；只改 CUA 代码、不 bump 版本号也会生效。发布版本号仍按发布规则更新。
 
@@ -156,6 +187,8 @@ Agent stop / reset
 | 开关锁定、点「去开启」跳到应用信息页 | 缺截屏（正常分流）                 | 在应用信息页同时打开「截屏」与「辅助操作」                  |
 | 点击没反应                           | 坐标基于上一轮布局，或目标窗口失焦 | 先 `get_app_state` 重新取布局                               |
 | 拉起无效                             | bundle / ability 不匹配            | 用 `launch` 校验 bundle，必要时回退 launcher want           |
+| `app_not_found`                      | 包没装，或没有对本调用方开放的入口 | 用 `hdc-direct shell 'bm dump -a'` 查真实包名再绑定         |
+| `input_not_delivered`                | 文本没落进输入框，且原文非 ASCII   | 改用应用自带的粘贴菜单，或改输 ASCII                        |
 | `helper_unavailable`                 | 桥 token 缺失，或 `:cua` 没起来    | 重启应用；确认 `CuaHelperAbility onCreate` / `bridge ready` |
 | 录屏 0 帧                            | 截屏失败或权限被撤销               | 先验证单张截图                                              |
 
@@ -199,18 +232,19 @@ CUA 的每一层都经由 `mcp__node_repl__js`；该工具缺席时，技能加�
 
 ### 12.1 症状速查
 
-| 症状                                                   | 根因                                                                        | 处置                                                                                                   |
-| ------------------------------------------------------ | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| MCP 面板全红「MCP 进程启动失败」，`ps` 无 `server.mjs` | bundle 树 ELF 无执行位 → `execve` EACCES                                    | 运行时用 `resolveOhosSpawnableNodeExecPath` 解析可执行 node                                            |
-| 会话工具面无 `mcp__node_repl__js`（面板可能绿）        | ① 同上；② MCP 服务器启动晚于本轮工具表生成                                  | ① 由 `resolveOhosSpawnableNodeExecPath` 处理；② 下一轮 `initializeMcp` 会补注册；持续缺失按 §12.2 取证 |
-| Agent 在 Bash 里翻 socket、自造 bridge                 | 没拿到 `mcp__node_repl__js`，退化为旁路探索                                 | 拿到 `mcp__node_repl__js` 后即恢复；别按它猜的路径排查                                                 |
-| 开关能开，但会话里没有 `agent.computerUse` 工具        | 插件未启用，或 `node_repl` 宿主没注册（Browser Use 与 Computer Use 都关时） | 查插件启用态与 `ps` 里的 `server.mjs`；见本文 §2                                                       |
-| 截图 `unavailable`                                     | 权限被撤销 / 截屏 API 失败                                                  | 查 `checkScreenCapturePermission` 日志                                                                 |
-| 录屏 0 帧                                              | 截屏失败 / 权限撤销                                                         | 先验证单张截图；帧流复用截屏权限                                                                       |
-| CUA 报 "runtime bridge is unavailable"                 | ① runtime 标记被 env 清洗；② broker UDS 落真实 home 被拦                    | 由 `ZCODE_OHOS_CUA_RUNTIME` + `ZCODE_OHOS_SOCKET_DIR` 保证                                             |
-| 模型说 "no window bound"，转去 `list_windows`          | `list_apps` 只给内置候选（公开 SDK 无法枚举应用）                           | `list_apps` 标注「非完整列表」；`get_app_state(appRef)` 透明拉起                                       |
-| 应用启动后开关仍 ON、权限其实已撤销                    | 插件启用态持久化                                                            | `useOhosCuaPermissionReconcile` 启动回收（见本文 §3）                                                  |
-| CUA 首次调用超时 / `helper_unavailable`                | `:cua` 没被拉起，或 token 未生成                                            | 看 `start.request` 是否被消费、`CuaHelperAbility onCreate` 与 `bridge ready`                           |
+| 症状                                                   | 根因                                                                        | 处置                                                                                                                                 |
+| ------------------------------------------------------ | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| MCP 面板全红「MCP 进程启动失败」，`ps` 无 `server.mjs` | bundle 树 ELF 无执行位 → `execve` EACCES                                    | 运行时用 `resolveOhosSpawnableNodeExecPath` 解析可执行 node                                                                          |
+| 会话工具面无 `mcp__node_repl__js`（面板可能绿）        | ① 同上；② MCP 服务器启动晚于本轮工具表生成                                  | ① 由 `resolveOhosSpawnableNodeExecPath` 处理；② 下一轮 `initializeMcp` 会补注册；持续缺失按 §12.2 取证                               |
+| Agent 在 Bash 里翻 socket、自造 bridge                 | 没拿到 `mcp__node_repl__js`，退化为旁路探索                                 | 拿到 `mcp__node_repl__js` 后即恢复；别按它猜的路径排查                                                                               |
+| 开关能开，但会话里没有 `agent.computerUse` 工具        | 插件未启用，或 `node_repl` 宿主没注册（Browser Use 与 Computer Use 都关时） | 查插件启用态与 `ps` 里的 `server.mjs`；见本文 §2                                                                                     |
+| 截图 `unavailable`                                     | 权限被撤销 / 截屏 API 失败                                                  | 查 `checkScreenCapturePermission` 日志                                                                                               |
+| 录屏 0 帧                                              | 截屏失败 / 权限撤销                                                         | 先验证单张截图；帧流复用截屏权限                                                                                                     |
+| CUA 报 "runtime bridge is unavailable"                 | ① runtime 标记被 env 清洗；② broker UDS 落真实 home 被拦                    | 由 `ZCODE_OHOS_CUA_RUNTIME` + `ZCODE_OHOS_SOCKET_DIR` 保证                                                                           |
+| 模型说 "no window bound"，转去 `list_windows`          | `list_apps` 只给内置候选（公开 SDK 无法枚举应用）                           | `list_apps` 标注「非完整列表」与 `hdc-direct shell 'bm dump -a'` 的查法；`get_app_state({app_ref:{bundle_id}})` 按包名绑定并透明拉起 |
+| 文本没进输入框                                         | 输入法吞掉粘贴键或键注入                                                    | 看 `type` / `paste` 回执的 `landed`：`not_detected` 已用原始键通道兜底；非 ASCII 报 `input_not_delivered`                            |
+| 应用启动后开关仍 ON、权限其实已撤销                    | 插件启用态持久化                                                            | `useOhosCuaPermissionReconcile` 启动回收（见本文 §3）                                                                                |
+| CUA 首次调用超时 / `helper_unavailable`                | `:cua` 没被拉起，或 token 未生成                                            | 看 `start.request` 是否被消费、`CuaHelperAbility onCreate` 与 `bridge ready`                                                         |
 
 ### 12.2 取证工具箱（按可靠性）
 

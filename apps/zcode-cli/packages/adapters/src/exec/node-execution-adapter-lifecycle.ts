@@ -1,9 +1,15 @@
 import { BACKGROUND_BASH_OUTPUT_MAX_BYTES, type BackgroundBashOutputResult } from "@zcode/shared";
 import { readBashOutput } from "./bash-file-output.js";
+import {
+  resolveBackgroundExecNoProgressMs,
+  startBackgroundExecWatchdog,
+  type BackgroundExecWatchdogHandle,
+} from "./background-exec-watchdog.js";
 import { NodeExecutionAdapterRun } from "./node-execution-adapter-run.js";
 import {
   BASH_RUNTIME_OUTPUT_LIMIT_BYTES,
   DEFAULT_TIMEOUT_MS,
+  formatTimeoutDuration,
   isBashMergedOutputRequest,
 } from "./execution-utils.js";
 import type {
@@ -178,6 +184,19 @@ export class NodeExecutionAdapterLifecycle extends NodeExecutionAdapterRun {
       : undefined;
     let persistedLimitReached = false;
     let timeoutTimer: NodeJS.Timeout | undefined;
+    // 后台命令没有时间上限：无进展看门狗按输出字节数计时，超时把任务停成超时终态。
+    const noProgressMs = resolveBackgroundExecNoProgressMs(this.processEnv);
+    let watchdog: BackgroundExecWatchdogHandle | undefined;
+    const startWatchdog = (): void => {
+      if (watchdog) return;
+      watchdog = startBackgroundExecWatchdog({
+        noProgressMs,
+        onTimeout: () => {
+          // 无进展：停掉后台任务，让它以超时终态结算并上报。
+          controller.abort("timeout");
+        },
+      });
+    };
     let resolveOutcome: (result: BashBackgroundLifecycleResult) => void = () => undefined;
     const outcome = new Promise<BashBackgroundLifecycleResult>((resolve) => {
       resolveOutcome = resolve;
@@ -217,6 +236,7 @@ export class NodeExecutionAdapterLifecycle extends NodeExecutionAdapterRun {
       clearForegroundDeadline();
       removeExternalAbort();
       this.backgroundTasks.set(taskId, record);
+      startWatchdog();
       if (persistedLimitReached) {
         controller.abort("output_limit");
       }
@@ -268,9 +288,16 @@ export class NodeExecutionAdapterLifecycle extends NodeExecutionAdapterRun {
             armForegroundDeadline();
           }
         }
+        if (event.type === "progress") {
+          watchdog?.noteOutputBytes((event.stdoutBytes ?? 0) + (event.stderrBytes ?? 0));
+        }
         if (state === "backgrounded") return;
         return options.onEvent?.(event);
       },
+      // 超时原因：后台无进展看门狗停了它，不是前台等待预算到期。
+      timeoutFailureMessage:
+        `Background command produced no output for ${formatTimeoutDuration(noProgressMs)} ` +
+        "and was stopped by the no-progress watchdog",
       // 通用 lifecycle 仍使用独立 collector 和共享硬预算；Bash 由文件 watchdog 处理。
       sharePersistedOutputLimitAcrossStreams: true,
       shouldStopOnPersistedLimit: () => state === "backgrounded",
@@ -279,6 +306,8 @@ export class NodeExecutionAdapterLifecycle extends NodeExecutionAdapterRun {
 
     const settleExecution = async (unprocessedResult: ExecutionResult) => {
       clearForegroundDeadline();
+      watchdog?.dispose();
+      watchdog = undefined;
       if (state === "backgrounded") {
         this.finalizeBackgroundTaskRecord(
           record,

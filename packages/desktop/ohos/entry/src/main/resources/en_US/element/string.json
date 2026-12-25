@@ -33,6 +33,10 @@
       "value": "OpenNewWindow"
     },
     {
+      "name": "read_write_user_file",
+      "value": "Access and modify files in your user directory (home, Documents and Download)"
+    },
+    {
       "name": "computer_control",
       "value": "Inject input events to control this device (Computer Use)"
     },

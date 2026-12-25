@@ -91,11 +91,14 @@ export function getDataBaseDir(): string {
   return defaultDataBaseDir();
 }
 
+/** 受管数据根的目录名：数据根下的根目录段（相对 base dir）。 */
+const ZCODE_DATA_ROOT_DIR_NAME = ".zcode";
+
 /** {dataBaseDir}/.zcode；ZCODE_DATA_ROOT_DIR（绝对路径）优先，用于开发包独立数据根（impl-08）。 */
 export function getZCodeDataRootDir(): string {
   const override = envDataRootDir();
   if (override && isAbsolute(override)) return override;
-  return join(getDataBaseDir(), ".zcode");
+  return join(getDataBaseDir(), ZCODE_DATA_ROOT_DIR_NAME);
 }
 
 /** 非项目对话共享的真实工作目录；默认 ~/.zcode/workspace/default。 */
@@ -304,14 +307,19 @@ export function getLegacyDeletedTaskSessionSnapshotPath(
 }
 
 /**
- * GLM（唯一 agent provider）的配置目录：~/.zcode/cli。
+ * GLM（唯一 agent provider）的配置目录：<数据根>/cli。
  * Bugfix：GLM 配置改为直接读写新版 zcode-cli 的全局配置目录，不做 workspace 隔离，
  * 避免同机不同工作区配置漂移。
+ *
+ * nativeConfigDir 相对 base dir（形如 ".zcode/cli"）；数据根派生时去掉数据根目录名那一段，
+ * 使落点始终挂在受管数据根下：正式包 <数据根>/cli、开发包 <dev 数据根>/cli（impl-08）。
  */
 export function getProviderWorkspaceConfigDir(): string {
-  return ZCODE_AGENT_RUNTIME.nativeConfigDir
-    ? join(getDataBaseDir(), ZCODE_AGENT_RUNTIME.nativeConfigDir)
-    : join(getDataBaseDir(), ".zcode", "cli");
+  const nativeConfigDir = ZCODE_AGENT_RUNTIME.nativeConfigDir;
+  if (!nativeConfigDir) return join(getZCodeDataRootDir(), "cli");
+  const segments = nativeConfigDir.split("/").filter((segment) => segment.length > 0);
+  if (segments[0] === ZCODE_DATA_ROOT_DIR_NAME) segments.shift();
+  return join(getZCodeDataRootDir(), ...segments);
 }
 
 const MIGRATION_RECEIPT = ".data-directory-migration.jsonl";

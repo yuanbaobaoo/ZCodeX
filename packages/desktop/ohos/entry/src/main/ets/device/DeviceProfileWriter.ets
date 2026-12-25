@@ -23,7 +23,7 @@ interface DeviceProfile {
 export class DeviceProfileWriter {
   static write(context: common.UIAbilityContext): void {
     const profile: DeviceProfile = {
-      type: 'zcode-ohos-device-profile',
+      type: 'zcodex-device-profile',
       productModel: deviceInfo.productModel,
       hardwareModel: deviceInfo.hardwareModel,
       deviceType: deviceInfo.deviceType,

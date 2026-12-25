@@ -83,6 +83,14 @@ const APP_ALIASES = new Map(
   ].map(([name, bundleId]) => [name, bundleId]),
 );
 
+// 形似包名：至少两段、点分隔、段首字母（鸿蒙包名约定）。公开 SDK 没有 bundle 枚举 API，
+// 按名绑定只能靠这个形状判定；「装没装 / 能不能拉起」由 startAbility 的拒绝码回答。
+const BUNDLE_ID_PATTERN = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
+
+function isBundleIdLike(value) {
+  return typeof value === "string" && BUNDLE_ID_PATTERN.test(value.trim());
+}
+
 function isOhosPlatform(platform = process.platform) {
   return platform === "ohos" || platform === "openharmony" || platform === "harmonyos";
 }
@@ -365,6 +373,18 @@ function charToKeyOps(char) {
   return ops;
 }
 
+// 原始键通道：把一段文本拆成逐字符的 key_down / key_up。
+// 只覆盖 US 布局 ASCII；出现表外字符即返回 undefined，调用方据此如实上报失败。
+function keyEventOpsOf(text) {
+  const ops = [];
+  for (const char of text) {
+    const charOps = charToKeyOps(char);
+    if (!charOps) return undefined;
+    ops.push(...charOps);
+  }
+  return ops;
+}
+
 // ————————————————————————— CallToolResult 组装 —————————————————————————
 
 // broker snake 错误码 → SDK 的 ERROR_CODE_BY_BROKER 全部可映射（computer-use-client.mjs）。
@@ -497,12 +517,16 @@ function resolveAppRef(args) {
     raw = { bundle_id: args.bundle_id.trim() };
   }
   if (!raw) return undefined;
-  const bundleId = raw.bundle_id ?? APP_ALIASES.get(String(raw.name ?? "").trim().toLowerCase());
+  // 形似包名直接放行：注册表只是「可拉起候选」，不是白名单；新装应用按包名绑定。
+  const alias = APP_ALIASES.get(String(raw.name ?? "").trim().toLowerCase());
+  const bundleId =
+    raw.bundle_id ?? alias ?? (isBundleIdLike(raw.name) ? String(raw.name).trim() : undefined);
   if (!bundleId) {
     throw invalidRequest(
-      `app "${raw.name}" has no bundle alias on this platform; ` +
+      `app "${raw.name}" is neither a known alias nor a bundle id on this platform; ` +
+        "pass a bundle id such as com.example.app, " +
         `use one of ${CURATED_APPS.map((app) => app.bundle_id).join(", ")}, ` +
-        'or discover it with hdc-direct shell: bm dump -a | grep <keyword>',
+        "or discover bundle names with hdc-direct shell 'bm dump -a'",
     );
   }
   const ability = CURATED_APPS.find((app) => app.bundle_id === bundleId)?.ability;
@@ -519,19 +543,112 @@ async function listInstalledApps(bridgeDir, timeoutMs) {
 }
 
 // startAbility 拉起：已在栈顶时只会前置，不重启（幂等）。
+// ArkTS 侧回传平台拒绝码，这里翻译成模型可读的结论：原始码不进模型上下文。
 async function launchApp(bridgeDir, timeoutMs, appRef) {
-  return await callBridge(
+  const data = await callBridge(
     bridgeDir,
     "launch",
     { bundleName: appRef.bundle_id, ...(appRef.ability ? { ability: appRef.ability } : {}) },
     { timeoutMs },
   );
+  if (data?.launched === false) {
+    throw new BridgeCommandError(
+      `cannot launch "${appRef.bundle_id}": ` +
+        `${data?.reason ?? "the bundle exposes no launchable entry to this caller"}`,
+      launchErrorCodeOf(data?.errorCode),
+    );
+  }
+  return data;
+}
+
+// 系统拒绝码 → 模型可读的结论（impl-06 §7.1）。
+// 16000001：指定的 ability 不存在；16000019：没有匹配的 ability。两者都表示这个包拉不起来。
+const APP_NOT_FOUND_CODES = new Set([16000001, 16000019]);
+
+function launchErrorCodeOf(errorCode) {
+  if (typeof errorCode === "number" && APP_NOT_FOUND_CODES.has(errorCode)) return "app_not_found";
+  return "launch_failed";
 }
 
 // 输入只指向真实桌面（display 0）；虚拟屏已下线。
 function execOps(bridgeDir, ops, timeoutMs, coordSpace) {
   const args = { ops, ...(coordSpace ? { coordSpace } : {}) };
   return callBridge(bridgeDir, "exec", args, { timeoutMs });
+}
+
+// ————————————————————————— 文本投递链 —————————————————————————
+
+// ArkTS 侧回传的落地判定：屏幕有变化 / 屏幕无变化 / 取不到判定依据。
+const PASTE_LANDING_DETECTED = "detected";
+const PASTE_LANDING_NOT_DETECTED = "not_detected";
+const PASTE_LANDING_UNVERIFIED = "unverified";
+
+// 读 ArkTS 的 paste 回执。老版本 ArkTS 不回落地判定（opResults 缺失），
+// 此时按「已送达、落地未判定」处理——宁可让模型去截图核对，也不重复写入同一段文本。
+function readPasteReport(data) {
+  const results = Array.isArray(data?.opResults) ? data.opResults : [];
+  const entry = results.find((item) => item && typeof item === "object" && item.op === "paste");
+  if (!entry) return undefined;
+  const landing =
+    entry.landing === PASTE_LANDING_DETECTED || entry.landing === PASTE_LANDING_NOT_DETECTED
+      ? entry.landing
+      : PASTE_LANDING_UNVERIFIED;
+  return {
+    delivered: entry.delivered === true,
+    landing,
+    fallback: entry.fallback && typeof entry.fallback === "object" ? entry.fallback : undefined,
+  };
+}
+
+// 文本投递：剪贴板粘贴是主通道；落地判定为「没落进输入框」时用原始键通道补发一次。
+// 判定依据缺失时不补发——同一段文本只写一遍。
+async function deliverText(bridgeDir, timeoutMs, text) {
+  const data = await execOps(bridgeDir, [{ op: "paste", text }], timeoutMs);
+  const report = readPasteReport(data);
+  const landing = report?.landing ?? PASTE_LANDING_UNVERIFIED;
+  const notLanded =
+    report !== undefined &&
+    (report.landing === PASTE_LANDING_NOT_DETECTED || report.delivered === false);
+  if (!notLanded) {
+    return okResult({
+      action_sent: true,
+      method: "paste",
+      landed: landing,
+      verify_hint:
+        "take a screenshot to confirm the text landed; paste overwrites the clipboard",
+    });
+  }
+  // 判定为没落进输入框：原始键通道补发一次（文本只写一遍）。
+  // 兜底计划由 ArkTS 侧给出（它持有落地判定），Node 侧只负责把文本拆成键事件。
+  const plan = report?.fallback;
+  const fallbackText =
+    plan && plan.channel === "key_event" && typeof plan.text === "string" && plan.text.length > 0
+      ? plan.text
+      : text;
+  const fallbackOps = keyEventOpsOf(fallbackText);
+  if (!fallbackOps) {
+    return errorResult(
+      "input_not_delivered",
+      "the text did not land in the focused field and the key-event channel only carries ASCII; " +
+        "use the app's own paste menu item, or type ASCII text",
+      { action_sent: false, landed: landing },
+    );
+  }
+  if (fallbackOps.length > MAX_OPS_PER_COMMAND) {
+    return errorResult(
+      "input_not_delivered",
+      `the text did not land in the focused field and ${fallbackOps.length} key events exceed the ${MAX_OPS_PER_COMMAND} op limit`,
+      { action_sent: false, landed: landing },
+    );
+  }
+  await execOps(bridgeDir, fallbackOps, timeoutMs);
+  return okResult({
+    action_sent: true,
+    method: "key_event",
+    landed: PASTE_LANDING_UNVERIFIED,
+    note: "the paste did not land in the focused field; the text was sent through the raw key channel instead",
+    verify_hint: "take a screenshot to confirm the text landed",
+  });
 }
 
 async function executeTool(bridgeDir, timeoutMs, toolName, args = {}) {
@@ -576,21 +693,33 @@ async function executeTool(bridgeDir, timeoutMs, toolName, args = {}) {
     }
     case "list_apps": {
       let reason;
+      let installed = [];
       try {
-        ({ reason } = await listInstalledApps(bridgeDir, timeoutMs));
+        const listed = await listInstalledApps(bridgeDir, timeoutMs);
+        reason = listed.reason;
+        installed = listed.apps;
       } catch (error) {
         reason = error instanceof Error ? error.message : String(error);
       }
-      // 公开 SDK 没有枚举 API：返回伪桌面 + 内置候选（真机确认的入口），并明示不是完整列表。
+      // 公开 SDK 没有枚举 API：伪桌面 + 内置候选（真机确认的入口）只是「可拉起候选」。
+      // 桥给出真实列表时以它为准，内置候选只补缺。
+      const candidates = CURATED_APPS.map((app) => ({ ...app, running: false, display_id: 0 }));
+      const known = new Set(installed.map((entry) => entry.bundle_id));
       return okResult({
         apps: [
           pseudoApp(),
-          ...CURATED_APPS.map((app) => ({ ...app, running: false, display_id: 0 })),
+          ...installed.map((entry) => ({ ...entry, running: false, display_id: 0 })),
+          ...candidates.filter((app) => !known.has(app.bundle_id)),
         ],
         note:
-          `app enumeration is unavailable on this platform (${reason ?? "no public bundle listing API"}). ` +
-          "The listed entries are known launch targets, not the full installed set; " +
-          'get_app_state({app_ref:{name:"default browser"}}) also resolves aliases.',
+          installed.length > 0
+            ? `app enumeration came from the device bridge (${reason ?? "device listing"}). ` +
+              "Bind any of them with get_app_state({app_ref:{bundle_id:'<bundle>'}})."
+            : `app enumeration is unavailable on this platform (${reason ?? "no public bundle listing API"}). ` +
+              "The listed entries are known launch targets, not the full installed set; " +
+              'get_app_state({app_ref:{name:"default browser"}}) also resolves aliases. ' +
+              "Find other bundle names with hdc-direct shell 'bm dump -a', then bind them with " +
+              "get_app_state({app_ref:{bundle_id:'<bundle>'}}).",
       });
     }
     case "list_windows": {
@@ -769,15 +898,10 @@ async function executeTool(bridgeDir, timeoutMs, toolName, args = {}) {
         throw invalidRequest(`text exceeds ${MAX_TEXT_LENGTH} characters`);
       }
       if (args.target) requireCoordinateTarget(args.target, toolName);
-      // 默认走剪贴板：KeyCode 注入必被输入法截获（真机：地址栏只剩 wwwbai）。
-      // 显式 strategy:"event" 才逐字符发键，且只支持 US 布局 ASCII。
+      // 文本投递走剪贴板粘贴通道；落地判定为「没落进输入框」时由 deliverText 改走原始键通道。
+      // 显式 strategy:"event" 则直接逐字符发键，只支持 US 布局 ASCII。
       if (args.strategy !== "event") {
-        await execOps(bridgeDir, [{ op: "paste", text }], timeoutMs);
-        return okResult({
-          action_sent: true,
-          method: "paste",
-          verify_hint: "take a screenshot to confirm the text landed; paste overwrites the clipboard",
-        });
+        return await deliverText(bridgeDir, timeoutMs, text);
       }
       for (const char of text) {
         if (!CHAR_KEY_TABLE.has(char)) {
@@ -797,14 +921,9 @@ async function executeTool(bridgeDir, timeoutMs, toolName, args = {}) {
       if (text.length === 0 || text.length > MAX_TEXT_LENGTH) {
         throw invalidRequest(`paste text must be 1..${MAX_TEXT_LENGTH} characters`);
       }
-      // 剪贴板会被覆盖：工具描述已明示（impl-06 D6）。ArkTS 侧优先发 KEYCODE_PASTE，
-      // 失败才退回 Ctrl+V（IME 可能吞组合键）；结果仍带核查指引。
-      await execOps(bridgeDir, [{ op: "paste", text }], timeoutMs);
-      return okResult({
-        action_sent: true,
-        verify_hint:
-          "ctrl+v may be swallowed by the IME; take a screenshot to confirm, and if the text did not land use right_click then click the 粘贴 menu item",
-      });
+      // 剪贴板会被覆盖：工具描述已明示（impl-06 D6）。投递链与 type 一致：
+      // 剪贴板粘贴为主通道，落地判定为「没落进输入框」时用原始键通道补发一次。
+      return await deliverText(bridgeDir, timeoutMs, text);
     }
     case "key": {
       const names = parseKeyChord(args.text);
@@ -825,17 +944,20 @@ async function executeTool(bridgeDir, timeoutMs, toolName, args = {}) {
     }
     case "perform_action":
       throw new BridgeCommandError(
-        "perform_action needs accessibility elements, unavailable on this platform; use left_click on coordinates",
+        "perform_action needs accessibility elements; this platform exposes no third-party accessibility tree, " +
+          "so act on coordinates instead (left_click / left_click_drag / scroll)",
         "action_unavailable",
       );
     case "set_value":
       throw new BridgeCommandError(
-        "set_value needs accessibility elements, unavailable on this platform; use click + type or paste",
+        "set_value needs accessibility elements; this platform exposes no third-party accessibility tree, " +
+          "so click the field first and then enter text with type (clipboard paste, raw key-event fallback)",
         "not_settable",
       );
     case "select_text":
       throw new BridgeCommandError(
-        "select_text needs accessibility elements, unavailable on this platform; use drag",
+        "select_text needs accessibility elements; this platform exposes no third-party accessibility tree, " +
+          "so select the text range with left_click_drag",
         "not_selectable",
       );
     default:

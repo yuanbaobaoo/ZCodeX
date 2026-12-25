@@ -46,7 +46,7 @@ pnpm ohos:bundle -- --env test   # 临时覆盖成测试后端（产物名变 ZC
 1. 改 `package.json` 的 `ohos.patch`（同步上游后改 `version`，此时补丁序号按需归 1）；
 2. 写 `.github/release-notes/v<versionName>.md`；
 3. 提交代码，打同名 tag，push 代码与 tag；
-4. GitHub CI 被 tag 触发 → `pnpm ohos:release`（默认签名组无材料时出未签名包）→ 产物名与安装包版本都来自 `package.json`。
+4. GitHub CI 被 tag 触发 → `pnpm ohos:release`（产出签名 `.app`）→ 产物名与安装包版本都来自 `package.json`。
 
 发版 tag 按 `v<versionName>` 命名。CI 只从 `package.json` 读版本，不校验 tag。
 
@@ -70,6 +70,23 @@ pnpm ohos:bundle -- --env test   # 临时覆盖成测试后端（产物名变 ZC
 product/target 的条目在 `build-profile.template.json5` 与 `entry/build-profile.json5` 里；
 本机 `build-profile.json5` 缺条目时，`ohos:bundle` / `ohos:sign` 构建前幂等补齐。
 
+### 交付产物与命名
+
+`packages/desktop/dist/` 在一次 `ohos:release` 之后只放两样东西：
+
+| 文件                          | 内容                                                                  |
+| ----------------------------- | --------------------------------------------------------------------- |
+| `ZCode-<版本>-ohos-arm64.app` | installer 模式签名 `.app`（`manifest.json` + `Contents/zcode/*.hap`） |
+| `artifact-name.txt`           | 产物文件名（含换行），CI 用它定位交付物                               |
+
+版本段是 `package.json` 的 `version` + `ohos.patch`（`4.2.0` + patch 1 → `4.2.0-patch1`），
+命名规则由 `packages/desktop/scripts/ohos-product.ts` 的 `distArtifactName`（HAP）与
+`distAppArtifactName`（`.app`）给出。`ohos:release` 清理 `dist/` 里的旧 release 产物
+（`.hap` / 上一版 `.app`）后再落当前交付物。`.hap` 形态的中间产物留在
+`packages/desktop/ohos/entry/build/release/outputs/release/`。
+
+## 环境要求
+
 ## 环境要求
 
 | 项                      | 说明                                                                                                                                                                                                                                                                                                    |
@@ -78,7 +95,7 @@ product/target 的条目在 `build-profile.template.json5` 与 `entry/build-prof
 | OHOS command-line-tools | 提供 hvigorw / ohpm / hdc（含 SDK）。**用 `pnpm ohos:setup` 获取**（约 2.1–2.7GB，按平台取官方原包，缓存到 `packages/desktop/.cache/ohos-clt/` 并回写 `.env`）；也可自行下载后写进 `.env`。已装过的机器走发现链，不重复下载。Windows 版入口是 `bin\hvigorw.bat` / `bin\ohpm.bat`，需要 PATH 上有 `node` |
 | 系统库（仅 Linux）      | `libgl1` / `libx11-6`：HMS 工具链 `CompileResource` 的运行时依赖，缺了编译资源阶段失败                                                                                                                                                                                                                  |
 | Electron v40 运行时     | 不入库，由 `pnpm ohos:setup` 取华为官方原包并校验 sha256；构建期只做存在性校验                                                                                                                                                                                                                          |
-| 签名材料                | 可选。没有就只出未签名 HAP，签名方式见下一节                                                                                                                                                                                                                                                            |
+| 签名材料                | `ohos:release` 必需：`release` 组（app-dev 材料）缺失或不可用时命令失败；签名方式见下一节                                                                                                                                                                                                               |
 
 构建与打包都不需要 DevEco Studio，也不需要 devecocli 和 python3（devecocli 只在 `ohos:sign`
 的 dev 材料生成路径里被调用，见「签名」）。
@@ -232,34 +249,110 @@ locales、vulkan。获取入口是 `pnpm ohos:setup`（也可单独跑该脚本�
 
 ### 签名
 
-签名是独立步骤：`pnpm ohos:bundle` 只出未签名 HAP，`pnpm ohos:sign` 负责签名。签名由 hvigor 的
-SignHap 完成，材料来自 `packages/desktop/ohos/build-profile.json5` 的 `app.signingConfigs[]`，
-由 product 的 `signingConfig` 字段选择（本机文件不入库，模板入库）。
+HAP 级签名是独立步骤：`pnpm ohos:bundle` 只出未签名 HAP，`pnpm ohos:sign` 负责 HAP 签名。
+签名由 hvigor 的 SignHap 完成，材料来自 `packages/desktop/ohos/build-profile.json5` 的
+`app.signingConfigs[]`，由 product 的 `signingConfig` 字段选择（本机文件不入库，模板入库）。
 
-| 签名组    | 谁生成                                       | 用途                                                    |
-| --------- | -------------------------------------------- | ------------------------------------------------------- |
-| `dev`     | `devecocli signature generate --product dev` | `ohos:run` 的 dev 包（`….zcode.dev`），按设备 UDID 授权 |
-| `release` | 用户自备（AGC 申请后填入）                   | `ohos:release` / 正式包                                 |
-| 其它名字  | 用户自备                                     | `ohos:sign -- --product <p> --signing <name>`           |
+| 签名组    | 谁生成                                       | 用途                                          |
+| --------- | -------------------------------------------- | --------------------------------------------- |
+| `dev`     | `devecocli signature generate --product dev` | `ohos:run` 的 dev 包（按设备 UDID 授权）      |
+| `release` | 用户自备（app-dev 材料：p12 + cer + p7b）    | `ohos:release` / 正式包                       |
+| 其它名字  | 用户自备                                     | `ohos:sign -- --product <p> --signing <name>` |
 
 - `ohos:sign` 默认 `--product dev --signing dev`；正式包用
   `pnpm ohos:sign -- --product release --signing release`。
 - dev 材料缺失/过期/未覆盖已连接设备时，`ohos:sign` 自动调 devecocli 生成（前置：已登录、
   实名、有团队、至少一台设备）；其余组只做存在性校验。`bundle` 不调用 devecocli、不碰设备。
+- 签名材料目录跟随 devecocli 的 HOME：devecocli 按 `$HOME` 解析 `~/.config/deveco-cli` 与
+  `~/.ohos/config`，应用内的 devecocli 启动器把 `HOME` 指向真实 home
+  （[impl-07](impl-07-设备通道与调试.md) 「devecocli 的 HOME」），材料因此落在真实 home 的
+  `.ohos/config`。`ohos-signing.ts` 按同一 HOME 解析材料目录（`ZCODE_OHOS_DEVECOCLI_HOME`
+  优先，其次进程 `HOME`），不按应用沙箱的 `HOME` 找。
+- 材料按 product 泛化扫描：devecocli 生成的调试 profile 落在
+  `<product>_<bundleName>_<hash>=.p7b`，product 名由 devecocli 决定（默认是 `default`）。
+  判定不写死 `dev_` 前缀，按 `<product>_*` 扫描 `.p7b`，再用 profile 内嵌的
+  `bundle-info.bundle-name` 过滤。
+- 复用判据是 (bundleName, UDID 集合, notAfter)：profile 绑定同一个 bundleName、未过期
+  （`validity.not-after`）、且 `debug-info.device-ids` 覆盖本次要签的设备 UDID 集合时命中即复用，
+  不重新生成。p12 密码锁在加密材料库，脚本不复用也不读取。
 - build-profile 的 `storePassword` / `keyPassword` 是 DevEco/devecocli 的加密串
   （AES-128-GCM，密钥来自 storeFile 同级的 `material/` 目录），不能手写明文；材料与密码由
-  用户维护，仓库不代管。
+  用户维护，仓库不代管。app 级签名要的是明文密码，取法见「设备类型与本地安装」。
 - Profile 与包名强绑定：`bundle-info.bundle-name` 必须等于 product 的 bundleName，否则 SignHap
   报 **00303074**，只产出 unsigned。dev 包名由 `AppScope/app.template.json5` 派生（impl-08）。
 - devecocli 读的是 `AppScope/app.json5` 的 bundleName（不认 product 级覆盖），所以生成 dev 签名
   前后会临时改写再还原。
 - 装机必须有签名：未签名 HAP 装不上（设备报 9568320），`ohos:run` 在 install 前就会失败。
 
-`pnpm ohos:release` 固定 production、只使用 `release` product（不产出 dev 包）；
-默认 `--signing default`，该组缺失或材料为空时跳过签名，只产出未签名包；
-显式指定其它组但材料不可用时直接失败。CI 跑
-`pnpm ohos:release -- --signing "$OHOS_SIGNING_GROUP"`，仓库 Variables 的 `OHOS_SIGNING_GROUP`
-默认 `default`（未签名）；配好 `signingConfigs.release` 后把它设为 `release`，CI 即产出签名包。
+`pnpm ohos:release` 固定 production、只使用 `release` product（不产出 dev 包），默认
+`--signing release`：HAP 用该组签名后打 installer 模式 `.app` 并做 app 级签名。
+`release` 组材料缺失或不可用时命令直接失败（退出码 1），不产出交付产物。
+CI 跑 `pnpm ohos:release -- --signing "$OHOS_SIGNING_GROUP"`，仓库 Variables 的
+`OHOS_SIGNING_GROUP` 默认 `release`。
+
+`release` 组用 app-dev 材料：`storeFile` 是 app-dev 的 p12（`keyAlias` 为 `app-dev`），
+`certpath` 是 app-dev 的 cer 证书链（DevID 证书链，leaf 主体形如
+`CN="<开发者名>",DevID`），`profile` 是 `developer_id` 形态的 Provision Profile
+（`app-distribution-type=developer_id`，不绑 UDID）。debug 组（`default`）是 debug 证书 +
+debug profile，不满足本地安装的 Developer ID 要求。
+
+### 打包期原生二进制自签
+
+随包 ELF 在真机上能否 exec，闸门是 **OHOS 二进制签名**：ELF 的 `.codesign` 段由 BinSec 的
+`CheckSigned` 校验，缺该段一律 EACCES。签名与路径、执行位、noexec 无关；执行位是 exec 的
+**必要非充分**条件（0755 仍会被拒）。应用的 bundle/el2/storage 挂载都没有 noexec。
+
+**自签对象只有 ZCodeX 自己的随包资产**：HAP 内 `resfile/resources/tools` 下由 `build-ohos.ts`
+的 `stageTools()` 拷进去的 ELF。打包期不碰用户环境里的可执行文件（command-line-tools、brew、
+用户自己的工具链）：它们的可执行性由运行期解决——真实 CLT 的工具链 ELF 按需原地自签（判据是只读的
+`selfsign --check`，签名在同目录临时文件上完成后原子替换回真实文件，见 [impl-07](impl-07-设备通道与调试.md)
+「工具链 ELF 的按需原地自签」）。
+
+自签在打包期完成，零凭据。工具是 CLT 里的 `binary-sign-tool.jar`
+（`<CLT>/sdk/default/openharmony/toolchains/lib/binary-sign-tool.jar`，主类
+`com.ohos.hapsigntool.BinarySignTool`），走 `SelfSignSignProvider`：
+
+```bash
+java -jar <CLT>/sdk/default/openharmony/toolchains/lib/binary-sign-tool.jar sign \
+  -mode localSign -selfSign 1 -keyAlias <alias> \
+  -inFile <in.elf> -signAlg SHA256withECDSA -outFile <out.elf>
+```
+
+- `-selfSign 1` 是必需的：不带它会报 `Param {keystoreFile} is required`。自签不需要 keystore、
+  密码、证书或任何私钥材料。
+- `keyAlias` 只是一个固定名（不含凭据语义），自签不据此取密钥。
+- 签名内容是 32 字节摘要，只表达完整性，不是身份凭证；设备接受结构合法的自签 `.codesign`。
+- 工具会重写 ELF（体积 +6.3–7.5 KB，新增 4096 字节 `.codesign` 段，其中 296 字节非零），
+  因此签名必须是该 ELF 的**最后一步变换**：事后改动任一字节都会导致 merkle root 不匹配，
+  真机表现为 EPERM。
+- 校验用 `display-sign`：
+
+```bash
+java -jar <CLT>/sdk/default/openharmony/toolchains/lib/binary-sign-tool.jar display-sign -inFile <signed.elf>
+```
+
+期望输出含 `code signature is self-sign` 与 `display-sign success`。
+
+**只签能跑的 ELF。** 打包期解析每个随包 ELF 的 `PT_INTERP`：
+
+| 情形                                    | 处理                                            |
+| --------------------------------------- | ----------------------------------------------- |
+| 无 `PT_INTERP`（静态链接）              | 签                                              |
+| `PT_INTERP` 在 OHOS 存在（musl loader） | 签                                              |
+| `PT_INTERP` 在 OHOS 不存在（glibc）     | 跳过，并记录原因（真机上会由 EACCES 变 ENOENT） |
+
+设备上只有 `/lib/ld-musl-aarch64.so.1`，`/lib/ld-linux-aarch64.so.1` 不存在，因此 glibc 动态
+链接的随包工具（`bfs`、`ugrep`）签名后在真机上是 ENOENT 而不是可执行。这类文件在打包期被跳过
+并给出明确原因，不静默跳过。
+
+**执行位置。** 签名发生在 `build-ohos.ts` 的 `stageTools()` 之后：先按字节拷进
+`resResourcesDir/tools/<toolId>`，再对拷进来的副本签名。工具会重写 ELF，所以签名先写临时文件
+再原子替换原文件，不在原文件上就地覆盖。
+
+**与 HAP 签名的先后。** `bundle-ohos.ts` 的 `assembleHap` 把 resfile 打进 HAP，
+`sign-ohos.ts` 再做 HAP 签名。因此 ELF 自签必须落在 `stageTools()` 之后、HAP 组装之前：
+HAP 签名只覆盖 HAP 容器本身，不改写 HAP 内各条目的字节，随包 ELF 的 `.codesign` 段原样保留
+（HAP 内条目与 resfile 源文件逐字节一致）。
 
 ### CI 用的工具链
 
@@ -282,6 +375,9 @@ CI 配置在 `.github/workflows/ohos-hap.yml`，要点：
   `ohos/` 资源，不重复下载。
 - amd64 容器要 `apt install libgl1 libx11-6`：HMS 工具链的 `libimage_transcoder_shared.so` 运行时
   依赖它们，缺了 CompileResource 会失败。io_uring 补丁是纯 Node 实现，不需要 python3。
+- CI 在构建后断言随包原生 ELF 的自签状态：HAP 内 `resources/resfile/resources/tools/**` 的每个 ELF
+  都要有 `.codesign` 段且 `display-sign` 通过，并且要么无 `PT_INTERP`、要么其解释器在 OHOS 存在。
+  断言失败时步骤以 `::error::` 报错并让 job 失败。
 
 ## 什么进仓库、什么不进
 
@@ -328,12 +424,93 @@ CI 配置在 `.github/workflows/ohos-hap.yml`，要点：
 - 产物是 `.app`（installer 模式：根目录 `manifest.json` + `Contents/<目录>/*.hap`），需 app 级签名（`hap-sign-tool sign-app`），内层 HAP 也需自身签名。
 - `.app` 不能 `hdc install`：用户在 设置 > 隐私和安全 > 高级 打开「允许来自非应用市场的应用」后本地安装。
 
-当前 CLT 26.0.1.450（hvigor 6.26.22）的 build-profile schema 不接受 `packOptions.installerMode`，`hvigorw assembleApp` 出不了 installer 模式 `.app`。本地安装 `.app` 的当前做法：
+`pnpm ohos:release` 直接产出签名 `.app`（默认签名组 `release`），步骤是
+bundle(release, production) → HAP 签名（`release` 组）→ installer 模式 `.app` 打包 →
+app 级签名 → 验签 → 复制到 `packages/desktop/dist/`。实现落点是
+`packages/desktop/scripts/ohos-app-pack.ts`（installer 打包 + app 级签名 + 验签）与
+`packages/desktop/scripts/release-ohos.ts`（编排）。
 
-1. release product 出 signed HAP：`pnpm ohos:release -- --signing release`。
-2. SDK `app_packing_tool --mode installer --contents <目录>` 打包（目录内每应用一个子目录放 `.hap`）。
-3. `hap-sign-tool sign-app -inForm zip` 做 app 级签名。
-4. `hap-sign-tool verify-app` 验签。
+### 为什么直接调 SDK jar
+
+CLT 26.0.1.450（hvigor 6.26.22）的 build-profile schema 不接受 `packOptions.installerMode`，
+`hvigor-ohos-plugin` 的 `PackageApp` 只产出 `--mode app` / `--mode fastApp`；
+`hvigorw assembleApp` 出不了 installer 模式 `.app`。installer 形态因此直接调 SDK 的两个 jar：
+
+| 工具               | 位置                                                                |
+| ------------------ | ------------------------------------------------------------------- |
+| `app_packing_tool` | `<CLT>/sdk/default/openharmony/toolchains/lib/app_packing_tool.jar` |
+| `hap-sign-tool`    | `<CLT>/sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar`    |
+
+`app_packing_tool` 的真实用法（`-h` / `--help` 不被识别，会误落到 verify 模式，不要用它们探测）：
+
+```bash
+java -jar app_packing_tool.jar --mode installer --contents <目录> --out-path <file.app> [--force true|false]
+```
+
+- `--out-path` 必填；`--force` 默认 false。
+- `--contents` 下**每应用一个直接子目录**，子目录名会进 manifest 的 `apps[].path`。
+- 输出是 STORE ZIP（内层 HAP 不做二次压缩）。
+- installer 模式的 manifest 由工具自动生成，形状：
+
+```json
+{
+  "version": 1,
+  "distributionType": "developer_id",
+  "apps": [
+    {
+      "bundleName": "io.github.yuanbaobaoo.zcodex",
+      "versionCode": 40200501,
+      "versionName": "4.2.0-ohos-patch1",
+      "minAPIVersion": 60002022,
+      "path": "Contents/zcode",
+      "coreApp": true
+    }
+  ]
+}
+```
+
+`distributionType` 是 `developer_id`；`apps[].path` 是 `Contents/<子目录名>`；`coreApp` 为 true。
+`ohos-app-pack.ts` 在打包后回读 manifest，`distributionType` 不是 `developer_id` 即失败
+（debug 组打出的包装不上）。
+
+`hap-sign-tool sign-app` 的必填参数集：
+
+```
+-mode localSign -keyAlias <alias> -appCertFile <cer> -profileFile <p7b>
+-inFile <in.app> -outFile <out.app> -signAlg SHA256withECDSA
+-keystoreFile <p12> -keystorePwd <明文> -keyPwd <明文> -inForm zip
+```
+
+- `-inFile` 与 `-outFile` 必须是不同路径（脚本先写临时文件再覆盖）。
+- `-pwdInputMode 1` 是交互式输入（`System.console()`），只在真实终端下可用；管道输入会被拒
+  （`Console not available. Please run in a terminal environment.`）并以空密码失败。
+  非交互场景用默认的 `-pwdInputMode 0`，明文密码经 argv 传给 `java` 进程，
+  **同一主机上可被进程列表看到**，存在窗口期；脚本不打印该命令，失败输出也不回显密码。
+- app 级签名以 **ZIP signing block** 形式追加，不新增 zip 条目：`unzip -l` 仍只见
+  `manifest.json` + `Contents/.../*.hap`。
+
+`hap-sign-tool verify-app` 的必填参数是 `-inFile`（待验签的 `.app`）、`-outCertChain`、
+`-outProfile`（缺 `-outProfile` 会有 WARN）。成功输出含
+`Find Hap Signing Block success, version: 3, block count: 2`。脚本把导出的 cert chain 与
+profile 写到临时目录后立即删除，不留在仓库或 `dist/`。
+
+### 明文密码从哪来
+
+- build-profile 只存 DevEco 密文（`storePassword` / `keyPassword`，86 字符小写 hex，
+  AES-128-GCM），app 级签名要的是明文。
+- 明文由 CLT 内 hvigor 的 `decipher-util.js` 解出：
+  `<CLT>/hvigor/hvigor-ohos-plugin/src/utils/decipher-util.js` 的
+  `DecipherUtil.decryptPwd(dirname(storeFile), <密文>, <字段名>)`
+  （PBKDF2-SHA256 10000 次 + AES-128-GCM，密钥来自 `dirname(storeFile)/material/{fd,ac,ce}`）。
+- 前置：`dirname(storeFile)/material/` 下有 `fd`（3 项）、`ac`（1 项）、`ce`（1 项）三份材料。
+- 退路：环境变量 `ZCODE_OHOS_SIGNING_STORE_PASSWORD` 与 `ZCODE_OHOS_SIGNING_KEY_PASSWORD`
+  直接给明文（对本次选中的签名组生效），用于拿不到 DevEco 材料的机器。
+- 明文只驻内存：不写日志、不落盘、不回显命令。
+
+### 内层 HAP 的签名
+
+内层 HAP 必须用 `release` 组签（`developer_id` profile）。app 打包工具接受未签名 HAP，
+那种 `.app` 装不上，脚本不使用这种输入。
 
 ## 常用命令
 
@@ -350,18 +527,20 @@ pnpm ohos:run                       # bundle(dev) → sign(dev) → 装到 hdc �
 pnpm ohos:run -- --build            # 全量闭环（~120s）：desktop 生产构建 + agent CLI 一起重建
 pnpm ohos:run -- --agent            # 只重建 agent CLI 包（改 apps/zcode-cli 后用）
 pnpm ohos:run -- --hqf --device <sn># 增量热推：hqf 打包+签名 → quickfix → 重启（~8s）
-pnpm ohos:release -- --signing release  # 正式发布（固定 production；必须给正式签名组）
+pnpm ohos:release                    # 正式发布（固定 production；默认签名组 release，产出签名 .app）
 ```
 
 - `bundle` 用 `-p properties.enableSignTask=false` 关掉 hvigor 签名，只出 `*-unsigned.hap`；
   `sign` 再跑一次 `assembleHap`，命中增量后只重跑 SignHap（实测 ~4s）。
+- `release` 的交付物是 installer 模式签名 `.app`（`dist/ZCode-<版本>-ohos-arm64.app`），
+  内层 HAP 与 `.app` 各签一次；形态与工具参数见「设备类型与本地安装」。
 - `--hqf` 是 `run` 的增量分支：hqf 的打包与签名在 hvigor 里不可拆（SignHqf 由 signingConfig
   是否存在决定），实现集中在 `packages/desktop/scripts/ohos-hqf.ts`；无基线、未安装、有删除、
   超阈值（200 文件 / 50MB）或 quickfix 失败时自动回退全量。
 - `--build` 必须隐含 agent 重建：glm 默认从 `bundled-agents` 的已有产物 stage，漏掉这一步会把
   `apps/zcode-cli` 的改动静默撤掉（官方插件会整体消失）。
 
-手动分步（正式身份，product=release）：
+手动分步（HAP 级，调试用；正式交付走 `pnpm ohos:release`）：
 
 ```bash
 node packages/desktop/scripts/bundle-ohos.ts

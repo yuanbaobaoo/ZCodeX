@@ -110,6 +110,16 @@ export function distArtifactName({
   return `${identity.productName}-${releaseIdentity.artifactVersion}-ohos-arm64${suffix}`;
 }
 
+// dist 交付名（installer 模式 `.app`）：与 HAP 共用同一条命名规则。
+export function distAppArtifactName({
+  releaseIdentity,
+}: {
+  releaseIdentity: OhosReleaseIdentity;
+}): string {
+  const identity = resolveDesktopProductIdentity(process.env);
+  return `${identity.productName}-${releaseIdentity.artifactVersion}-ohos-arm64.app`;
+}
+
 // 幂等补齐本机 build-profile 的 product/target；不覆盖用户维护的 signingConfigs。
 export async function ensureProductProfile(
   ohosRoot: string,

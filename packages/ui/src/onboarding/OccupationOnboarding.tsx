@@ -69,8 +69,15 @@ export function OccupationOnboarding({
   const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
   const preferences = step === 2;
   // 鸿蒙第 4 步「系统权限」（impl-04）：能力合同驱动显隐，非 OHOS 完全无此步。
-  const ohosFullDiskAccess = useOhosFullDiskAccessStatus(platform);
+  const { status: ohosFullDiskAccess, refresh: refreshOhosFullDiskAccess } =
+    useOhosFullDiskAccessStatus(platform);
   const showOsStep = Boolean(ohosFullDiskAccess?.supported && platform.requestOhosFullDiskAccess);
+  // 鸿蒙这一步显示时重新查一次状态：桥文件落盘与授权变化都可能晚于界面挂载那一刻，
+  // 只靠变更推送会显示陈旧的「未开启」（impl-04）。
+  useEffect(() => {
+    if (step !== 3) return;
+    void refreshOhosFullDiskAccess();
+  }, [refreshOhosFullDiskAccess, step]);
   const requestOnboardingDialog = useZCodeStore((state) => state.requestOnboardingDialog);
   const [migration, setMigration] = useState(false);
   const [memory, setMemory] = useState(savedInterfaceMode === "office");

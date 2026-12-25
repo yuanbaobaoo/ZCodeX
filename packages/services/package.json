@@ -18,7 +18,8 @@
     "./ohos-exec-shim": "./src/ohos/ohosExecShim.ts",
     "./ohos-spawn-cwd": "./src/ohos/ohosSpawnCwd.ts",
     "./ohos-share-inbox": "./src/ohos/ohosShareInbox.ts",
-    "./ohos-device-profile": "./src/ohos/ohosDeviceProfile.ts"
+    "./ohos-device-profile": "./src/ohos/ohosDeviceProfile.ts",
+    "./ohos-file-access": "./src/ohos/ohosFileAccessEnv.ts"
   },
   "scripts": {
     "lint": "oxlint",

@@ -46,6 +46,9 @@ const CONTROL_DEVICE_PERMISSION: Permissions = 'ohos.permission.CONTROL_DEVICE';
 const SCREEN_CAPTURE_PERMISSION: Permissions = 'ohos.permission.CUSTOM_SCREEN_CAPTURE';
 // 拉起应用时的默认 entry ability（鸿蒙应用约定；可用 launch 参数覆盖）。
 const DEFAULT_LAUNCH_ABILITY: string = 'EntryAbility';
+// 屏幕指纹用的小尺寸与编码质量：只用来判断屏幕有没有变化，不需要清晰度。
+const FINGERPRINT_MAX_WIDTH: number = 240;
+const FINGERPRINT_JPEG_QUALITY: number = 30;
 
 // Node 侧 ohos-computer-use.js 编排的 op；字段按 op 类型部分使用。
 interface ControlOp {
@@ -81,6 +84,23 @@ interface BridgeAckErr {
 
 interface ExecResult {
   done: boolean;
+  opResults?: ExecOpResult[];
+}
+
+// op 回执：只有产出结果的 op（当前是 paste）会带 op 字段，其余 op 不进 opResults。
+interface ExecOpResult {
+  op?: string;
+  delivered?: boolean;
+  channel?: string;
+  clipboardVerified?: boolean;
+  landing?: string;
+  fallback?: PasteFallback;
+}
+
+// paste 判定为「没落进输入框」时回传的可执行兜底：原始键通道 + 原文。
+interface PasteFallback {
+  channel: string;
+  text: string;
 }
 
 interface AppEntry {
@@ -133,6 +153,9 @@ interface LaunchResult {
   bundleName: string;
   ability?: string;
   launched: boolean;
+  // 平台拒绝码原样回传，由 Node 侧翻译成模型可读的结论。
+  errorCode?: number;
+  reason?: string;
 }
 
 interface TokenFile {
@@ -486,6 +509,7 @@ export class ComputerControlService {
     const displayId = this.targetDisplayId(command.args?.['displayId']);
     const coordSpace = command.args?.['coordSpace'];
     let shouldShutdown = false;
+    const opResults: ExecOpResult[] = [];
     for (const rawOp of ops) {
       let op = rawOp as ControlOp;
       // 截图为 1280 宽时，模型坐标是图片坐标；注入前按最近一次截图比例还原到显示坐标。
@@ -508,7 +532,10 @@ export class ComputerControlService {
       if (op.op === 'reset') {
         shouldShutdown = true;
       }
-      await this.runOp(op, displayId);
+      const opResult = await this.runOp(op, displayId);
+      if (opResult.op !== undefined) {
+        opResults.push(opResult);
+      }
     }
     if (shouldShutdown) {
       // stop/reset 的应答先落 ack，再退出 Helper；旧 Node runtime 没发 shutdown 也能收尾。
@@ -517,6 +544,9 @@ export class ComputerControlService {
       }, 100);
     }
     const result: ExecResult = { done: true };
+    if (opResults.length > 0) {
+      result.opResults = opResults;
+    }
     return result;
   }
 
@@ -634,7 +664,15 @@ export class ComputerControlService {
             fe.code ?? -1, `${fe.message ?? JSON.stringify(fallbackErr)}`);
         }
       }
-      throw fail(be.code ?? 999999, `startAbility failed for ${target}: ${JSON.stringify(err)}`);
+      // 平台拒绝码原样回传给 Node 侧，由 Node 侧翻译成模型可读的结论：
+      // 原始码不进模型上下文，只留在上面的 hilog 里。
+      const rejected: LaunchResult = {
+        bundleName: target,
+        launched: false,
+        errorCode: be.code ?? 0,
+        reason: 'the bundle exposes no launchable entry to this caller',
+      };
+      return rejected;
     }
     const ack: LaunchResult = { bundleName: target, launched: true };
     if (ability !== undefined) {
@@ -948,7 +986,7 @@ export class ComputerControlService {
     }
   }
 
-  private async runOp(op: ControlOp, displayId: number): Promise<void> {
+  private async runOp(op: ControlOp, displayId: number): Promise<ExecOpResult> {
     switch (op.op) {
       case 'move': {
         await this.ensureControllers();
@@ -983,32 +1021,8 @@ export class ComputerControlService {
         break;
       case 'paste': {
         await this.ensureControllers();
-        // 剪贴板写入必须先于组合键落地；op 串行保证了这一点（impl-06 D4）。
-        const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, op.text ?? '');
-        await pasteboard.getSystemPasteboard().setData(data);
-        // 回读校验：setData 静默失败时 ctrl+v 会毫无反应（真机排查，impl-06 实施记录）。
-        try {
-          const check = await pasteboard.getSystemPasteboard().getData();
-          hilog.debug(0x0000, TAG, 'paste clipboard chars: %{public}d',
-            (check.getPrimaryText() ?? '').length);
-        } catch (readErr) {
-          hilog.warn(0x0000, TAG, 'paste clipboard read-back failed: %{public}s',
-            JSON.stringify(readErr));
-        }
-        // 优先用系统 PASTE 键（KEYCODE_PASTE）：Ctrl+V 在部分 IME/输入框会被吞掉
-        // （impl-06 实施记录）。PASTE 键不可用时再退回 Ctrl+V。
-        try {
-          await this.keyboard!.pressKey(KeyCode.KEYCODE_PASTE);
-          await this.keyboard!.releaseKey(KeyCode.KEYCODE_PASTE);
-        } catch (pasteErr) {
-          hilog.warn(0x0000, TAG, 'KEYCODE_PASTE failed, fallback ctrl+v: %{public}s',
-            JSON.stringify(pasteErr));
-          await this.keyboard!.pressKey(KeyCode.KEYCODE_CTRL_LEFT);
-          await this.keyboard!.pressKey(KeyCode.KEYCODE_V);
-          await this.keyboard!.releaseKey(KeyCode.KEYCODE_V);
-          await this.keyboard!.releaseKey(KeyCode.KEYCODE_CTRL_LEFT);
-        }
-        break;
+        const report: ExecOpResult = await this.deliverPaste(op.text ?? '', displayId);
+        return report;
       }
       case 'sleep':
         await sleep(Math.min(op.ms ?? 0, 10_000));
@@ -1018,6 +1032,128 @@ export class ComputerControlService {
       default:
         throw fail(999999, `unknown op: ${op.op ?? '(none)'}`);
     }
+    const noResult: ExecOpResult = {};
+    return noResult;
+  }
+
+  // 文本投递（impl-06 §7.2）：剪贴板写入 + 系统粘贴键，粘贴键不可用时退回 Ctrl+V。
+  // 回执带落地判定：
+  //   delivered —— 剪贴板已回读核对、粘贴键事件已发出；
+  //   landing   —— detected（屏幕有变化）/ not_detected（屏幕无变化）/ unverified（取不到判定依据）。
+  // landing=not_detected 时附带可执行兜底（原始键通道），由 Node 侧决定是否补发。
+  private async deliverPaste(text: string, displayId: number): Promise<ExecOpResult> {
+    const report: ExecOpResult = {
+      op: 'paste',
+      delivered: false,
+      channel: 'none',
+      clipboardVerified: false,
+      landing: 'unverified',
+    };
+    // 剪贴板写入必须先于组合键落地；op 串行保证了这一点（impl-06 D4）。
+    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
+    await pasteboard.getSystemPasteboard().setData(data);
+    // 落地校验第一步：回读剪贴板。setData 静默失败时粘贴键毫无反应，
+    // 回读不一致即判定「文本没进剪贴板」，不进入按键阶段。
+    try {
+      const check = await pasteboard.getSystemPasteboard().getData();
+      const actual = check.getPrimaryText() ?? '';
+      // 换行归一化差异不算失败；文本内容不一致即判定写入没成立。
+      report.clipboardVerified =
+        actual.replace(/\r\n/g, '\n') === text.replace(/\r\n/g, '\n');
+    } catch (readErr) {
+      hilog.warn(0x0000, TAG, 'paste clipboard read-back failed: %{public}s',
+        JSON.stringify(readErr));
+      report.clipboardVerified = false;
+    }
+    if (!report.clipboardVerified) {
+      hilog.error(0x0000, TAG, 'paste clipboard verification failed: nothing was delivered');
+      report.landing = 'not_detected';
+      report.fallback = { channel: 'key_event', text: text };
+      return report;
+    }
+    // 落地校验第二步：投递前后各取一次屏幕指纹，屏幕没变即判定文本没落进输入框。
+    const before = await this.screenFingerprint(displayId);
+    // 优先用系统 PASTE 键（KEYCODE_PASTE）：Ctrl+V 在部分 IME/输入框会被吞掉
+    // （impl-06 实施记录）。PASTE 键不可用时再退回 Ctrl+V。
+    try {
+      await this.keyboard!.pressKey(KeyCode.KEYCODE_PASTE);
+      await this.keyboard!.releaseKey(KeyCode.KEYCODE_PASTE);
+      report.channel = 'paste_key';
+    } catch (pasteErr) {
+      hilog.warn(0x0000, TAG, 'KEYCODE_PASTE failed, fallback ctrl+v: %{public}s',
+        JSON.stringify(pasteErr));
+      try {
+        await this.keyboard!.pressKey(KeyCode.KEYCODE_CTRL_LEFT);
+        await this.keyboard!.pressKey(KeyCode.KEYCODE_V);
+        await this.keyboard!.releaseKey(KeyCode.KEYCODE_V);
+        await this.keyboard!.releaseKey(KeyCode.KEYCODE_CTRL_LEFT);
+        report.channel = 'ctrl_v';
+      } catch (ctrlErr) {
+        hilog.error(0x0000, TAG, 'paste key channel unavailable: %{public}s',
+          JSON.stringify(ctrlErr));
+        report.landing = 'not_detected';
+        report.fallback = { channel: 'key_event', text: text };
+        return report;
+      }
+    }
+    report.delivered = true;
+    const after = await this.screenFingerprint(displayId);
+    if (before !== '' && after !== '') {
+      report.landing = before === after ? 'not_detected' : 'detected';
+    } else {
+      report.landing = 'unverified';
+    }
+    hilog.info(0x0000, TAG, 'paste delivered: channel=%{public}s landing=%{public}s',
+      report.channel ?? 'none', report.landing ?? 'unverified');
+    if (report.landing === 'not_detected') {
+      report.fallback = { channel: 'key_event', text: text };
+    }
+    return report;
+  }
+
+  // 屏幕指纹：整屏截图缩到小尺寸后编码成 JPEG，取字节指纹。
+  // 公开 SDK 读不到别的应用的输入框内容，落地判定只有「屏幕有没有变」这一条代理信号；
+  // 取不到指纹时返回空串，调用方按 unverified 上报（不假装成功，也不重复写入）。
+  private async screenFingerprint(displayId: number): Promise<string> {
+    let pixelMap: image.PixelMap | undefined = undefined;
+    try {
+      const option: screenshot.CaptureOption = {
+        displayId: displayId,
+      };
+      pixelMap = await screenshot.capture(option);
+      const info = await pixelMap.getImageInfo();
+      const width = info.size.width;
+      if (width > FINGERPRINT_MAX_WIDTH) {
+        const ratio = FINGERPRINT_MAX_WIDTH / width;
+        await pixelMap.scale(ratio, ratio);
+      }
+      const packer: image.ImagePacker = image.createImagePacker();
+      const buffer: ArrayBuffer = await packer.packing(pixelMap, {
+        format: 'image/jpeg', quality: FINGERPRINT_JPEG_QUALITY,
+      });
+      return this.fingerprintOf(buffer);
+    } catch (err) {
+      hilog.warn(0x0000, TAG, 'screen fingerprint unavailable: %{public}s', JSON.stringify(err));
+      return '';
+    } finally {
+      if (pixelMap !== undefined) {
+        try {
+          await pixelMap.release();
+        } catch (err) {
+          // 释放失败不影响已取到的指纹
+        }
+      }
+    }
+  }
+
+  // 32 位 FNV-1a 指纹：长度 + 散列值，够用来判断屏幕有没有变化。
+  private fingerprintOf(buffer: ArrayBuffer): string {
+    const bytes = new Uint8Array(buffer);
+    let hash: number = 2166136261;
+    for (let index = 0; index < bytes.length; index++) {
+      hash = Math.imul(hash ^ bytes[index], 16777619);
+    }
+    return `${bytes.length}:${hash >>> 0}`;
   }
 
   private keyCodeOf(name: string | undefined): number {

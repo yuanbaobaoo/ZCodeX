@@ -19,7 +19,9 @@ export function isOhosTerminalPathPinEnabled(env: NodeJS.ProcessEnv = process.en
 }
 
 const SHIM_FILE_NAMES = [".zshenv", ".zprofile", ".zshrc", ".zlogin"] as const;
-const GENERATED_MARKER = "zcode-ohos 生成";
+// 垫片首行的生成标记。重建按内容比对：内容不一致即整体重写，
+// 因此标记字符串变化不需要额外的清理分支。
+const GENERATED_MARKER = "ZCodeX 生成";
 
 export interface OhosTerminalZdotdirShimOptions {
   /** 垫片目录：应用沙箱，与 broker wrapper 同级（main 与 broker 都读得到）。 */

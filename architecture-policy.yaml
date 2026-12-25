@@ -2206,12 +2206,18 @@ exceptions:
     paths:
       - packages/desktop/scripts/ohos-build-profile.ts
       - packages/desktop/scripts/ohos-cli.ts
+      - packages/desktop/scripts/ohos-app-pack.ts
       - packages/desktop/scripts/ohos-product.ts
       - packages/desktop/scripts/ohos-signing.ts
       - packages/desktop/scripts/ohos-hqf.ts
       - packages/desktop/scripts/sign-ohos.ts
       - packages/desktop/scripts/release-ohos.ts
     reason: OHOS 构建链的四个命令入口与共享模块（specs/ohos-port/impl/impl-01）：build-profile 文本幂等补齐、product 身份/产物路径推导、签名选组与 dev 材料生成（devecocli）、hqf 增量热推、sign/release 入口。只做工具链编排与参数解析，不承载业务语义；接管 desktop scripts 目录不在本次范围内。
+  - id: ohos-native-binary-self-sign
+    rule: unmanaged-new-file
+    paths:
+      - packages/desktop/scripts/ohos-binary-sign.ts
+    reason: OHOS 构建链的一环：随包原生 ELF 的打包期自签（specs/ohos-port/impl/impl-01「打包期原生二进制自签」）。ohos-binary-sign.ts 解析 ELF 的 PT_INTERP 判定该签还是该跳过，调 CLT 的 binary-sign-tool 做零凭据自签并用 display-sign 校验，同时供 CI 断言 HAP 内随包 ELF 的自签状态；判定口径只有这一处实现，打包与 CI 共用。只做工具链编排与参数解析，不承载业务语义；接管 desktop scripts 目录不在本次范围内。
   - id: ohos-device-profile-reader
     rule: unmanaged-new-file
     paths:
@@ -2225,12 +2231,33 @@ exceptions:
       - packages/services/src/ohos/ohosExecShim.ts
       - apps/zcode-cli/packages/core/src/tool/handlers/ohos-bash-diagnostic.ts
     reason: agent/终端对齐用户 zsh 环境的平台薄适配：OHOS 默认 spawn cwd、临时/socket 目录、LD_PRELOAD exec shim 注入（native/ohos-exec-shim 改写缺失解释器的 shebang）、Bash 失败输出命中 /usr/bin/env 时的一行提示。均为平台语义、不承载业务逻辑，机制见 specs/ohos-port/impl/impl-03、impl-04。
+  - id: ohos-file-access-env
+    rule: unmanaged-new-file
+    paths:
+      - packages/services/src/ohos/ohosFileAccessEnv.ts
+    reason: OHOS 文件访问面快照（specs/ohos-port/impl/impl-04）：host 进程由 appspawn 拉起、不继承 main 的 env，agent spawn env 按平台事实自取全盘增强位（读 ArkTS 写的授权桥文件）与用户目录可读位，使 agent Bash 读得到这两个快照。平台薄适配、不承载业务状态；接管整个 services 包不在本次范围内。
+  - id: ohos-agent-file-access-env
+    rule: unmanaged-new-file
+    paths:
+      - apps/zcode-cli/packages/adapters/src/exec/ohos-file-access-env.ts
+    reason: OHOS 平台薄适配（specs/ohos-port/impl/impl-04）：每次工具子进程 spawn 前现场读 ArkTS 写的全盘授权桥文件，使全盘位不冻结在会话创建时的 env 快照上；只读平台事实、不承载业务语义，接管整个 adapters 包不在本次范围内。
+  - id: ohos-toolchain-self-sign
+    rule: unmanaged-new-file
+    paths:
+      - packages/services/src/ohos/ohosSignedToolchain.ts
+    reason: OHOS 工具链 ELF 的按需原地自签（specs/ohos-port/impl/impl-07「工具链 ELF 的按需原地自签」）：只读的 selfsign --check 作判据，判据不通过就在同目录临时文件上完成签名并原子替换回真实文件，状态按真实文件的 size + mtime 记新鲜度。平台薄适配、不承载业务状态，除候选工具链 ELF 外不写用户环境的其它文件；接管整个 services 包不在本次范围内。
+  - id: background-exec-watchdog
+    rule: unmanaged-new-file
+    paths:
+      - apps/zcode-cli/packages/adapters/src/exec/background-exec-watchdog.ts
+    reason: 后台 exec 的无进展看门狗（apps/zcode-cli/docs/design/v2/tool/04-bash.md「后台命令的无进展看门狗」）：按输出字节数不再增长计时，连续无进展超过阈值就把后台命令停成超时终态并上报。只做计时与到期回调、不承载业务语义，接管整个 adapters 包不在本次范围内。
   - id: ohos-terminal-broker
     rule: unmanaged-new-file
     paths:
       - packages/desktop/src/main/desktopOhosTerminalBroker.ts
       - packages/desktop/src/main/desktopOhosTerminalZdotdir.ts
-    reason: OHOS 终端 broker 的平台薄适配（specs/ohos-port/impl/impl-03 §9、impl-07）：Main 只启动用户 CLT Node 的 broker 子进程并转发 MessagePort，broker 持有系统 /usr/bin/zsh，Host 仍是终端服务所有者；ZDOTDIR 垫片（生成与开关判据）只负责让登录 shell 在用户 rc 之后把桥目录前置到 PATH，不改用户 rc。不承载业务状态，接管整个 desktop main 目录不在本次范围内。
+      - packages/desktop/src/main/desktopOhosTerminalNodeRuntime.ts
+    reason: OHOS 终端 broker 的平台薄适配（specs/ohos-port/impl/impl-03 §9、impl-07）：Main 只启动用户 Node 的 broker 子进程并转发 MessagePort，broker 持有系统 /usr/bin/zsh，Host 仍是终端服务所有者；Node 运行时候选解析（CLT 根下的 node → PATH 上的 node）只读平台事实，不承载业务状态；ZDOTDIR 垫片（生成与开关判据）只负责让登录 shell 在用户 rc 之后把桥目录前置到 PATH，不改用户 rc。接管整个 desktop main 目录不在本次范围内。
   - id: ohos-service-platform-helpers
     rule: unmanaged-new-file
     paths:
@@ -2244,19 +2271,12 @@ exceptions:
     rule: unmanaged-new-file
     paths: [apps/zcode-cli/packages/adapters/src/exec/bash-resource-telemetry.ts]
     reason: CLI 遥测出站平台标识经 mapOutboundPlatformKey 统一按 linux 上报（impl-03），避免 OHOS 平台串进入协议 schema；文件主体仍为上游遥测逻辑，不接管整个 adapters 包。
-  - id: ohos-hdc-direct-bridge
-    rule: unmanaged-new-file
-    paths:
-      - apps/zcode-cli/packages/contracts/src/tools/ohos-hdc.ts
-      - apps/zcode-cli/packages/core/src/capabilities/ohos-device/index.ts
-      - apps/zcode-cli/packages/core/src/capabilities/ohos-device/hdc-direct.ts
-      - apps/zcode-cli/packages/core/src/capabilities/ohos-device/context-section.ts
-    reason: 鸿蒙设备通道的平台薄适配（specs/ohos-port/impl/impl-07-设备通道与调试.md）。沙箱禁止 AF_UNIX bind，hdc server 无法启动，安装/调试改由随包 hdc-direct 在 agent 进程内直连 hdcd。schema 归 contracts（工具 schema 统一归属），实现、开关与系统提示词 section 收在 core/src/capabilities/ohos-device/ 单一目录，外部只经 ohosDeviceTools() 与 buildOhosDeviceContextSection()，可由 ZCODE_OHOS_HDC_BRIDGE 整体停用。均为平台语义、不承载业务逻辑；zcode-cli 在策略中整体未纳入受管模块，接管整个 apps/zcode-cli 不在本次范围内。
   - id: ohos-computer-use-producer
     rule: unmanaged-new-file
     paths:
       - packages/zcode-cua/ohos-computer-use.js
       - packages/zcode-cua/test/ohos-computer-use.test.ts
+      - packages/zcode-cua/test/ohos-computer-use-app-binding-input.test.ts
       - packages/desktop/ohos/cua/BuildProfile.ets
       - packages/desktop/ohos/cua/Index.ets
       - packages/desktop/ohos/cua/build-profile.json5

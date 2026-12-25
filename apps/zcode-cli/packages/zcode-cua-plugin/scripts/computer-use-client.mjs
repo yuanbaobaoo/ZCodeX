@@ -77,6 +77,8 @@ const ERROR_CODE_BY_BROKER = Object.freeze({
   permission_denied: "PERMISSION_DENIED",
   not_authorized: "NOT_AUTHORIZED",
   launch_failed: "LAUNCH_FAILED",
+  app_not_found: "APP_NOT_FOUND",
+  input_not_delivered: "ACTION_UNAVAILABLE",
   invalid_request: "INVALID_APP",
   element_unavailable: "ELEMENT_UNAVAILABLE",
   not_settable: "NOT_SETTABLE",

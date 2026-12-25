@@ -4295,13 +4295,18 @@ const enUS: Record<string, string> = {
     "The data directory cannot be the ZCode installation folder on Windows. Choose a folder outside the app install location.",
   "settings.dataBaseDirRestartRequired": "Data saved. Please restart the app to take effect.",
   "ohos.fullDiskAccess.prompt":
-    "Grant “Access all files” so the terminal and Agent can reach directories you have not authorized.",
+    "“Access all files” is an optional extra: with it the terminal and Agent reach public directories without prompts; without it the terminal and Agent still work as usual.",
   "ohos.fullDiskAccess.promptAction": "Open settings",
   "occupationOnboarding.osTitle": "HarmonyOS environment overview",
-  "occupationOnboarding.osDescription": "One optional system permission note for HarmonyOS",
+  "occupationOnboarding.osDescription": "Two file access notes for HarmonyOS",
+  "occupationOnboarding.osUserFileTitle": "User directory access",
+  "occupationOnboarding.osUserFileAvailable": "Available",
+  "occupationOnboarding.osUserFileUnavailable": "Unavailable",
+  "occupationOnboarding.osUserFileBody":
+    "Read and modify files under your user directory (home, Documents and Download). The system grants it when the app is installed, with no manual step; whether the real home is readable is decided by the actual read result.",
   "occupationOnboarding.osFullDiskTitle": "Access all files (optional)",
   "occupationOnboarding.osFullDiskBody":
-    "Enable it so the terminal and Agent can reach any directory you have not authorized. Without it, the editor, Agent and opened projects still work (your zsh environment and the tools installed in it are not affected). You can enable it anytime here or in System Settings → Apps → ZCode.",
+    "With it the terminal and Agent reach public directories without prompts. It is an optional extra: without it the editor, Agent, terminal and opened projects still work as usual (your zsh environment and the tools installed in it are not affected). You can enable it anytime here or in System Settings → Apps → ZCode.",
   "occupationOnboarding.osStatusGranted": "Enabled",
   "occupationOnboarding.osStatusDenied": "Not enabled",
   "occupationOnboarding.osJump": "Open settings",

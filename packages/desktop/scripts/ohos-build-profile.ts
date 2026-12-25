@@ -208,6 +208,25 @@ export function findSigningConfigBlock(text: string, name: string): string | und
   return range ? blockOf(text, range) : undefined;
 }
 
+// 幂等写入 signingConfigs 里的一组：同名整块替换，否则追加到数组末尾。
+// CI 与本地脚本用它把签名材料落进 build-profile.json5（spec 01）。
+export function setSigningConfig(
+  text: string,
+  name: string,
+  block: string,
+): { text: string; changed: boolean } {
+  const open = findArrayForKey(text, "signingConfigs");
+  if (open === -1) throw new Error("build-profile.json5: 未找到 app.signingConfigs");
+  const existing = listArrayObjects(text, open).find(
+    (range) => readName(blockOf(text, range)) === name,
+  );
+  if (existing) {
+    const next = text.slice(0, existing.start) + block + text.slice(existing.end + 1);
+    return { text: next, changed: next !== text };
+  }
+  return { text: appendArrayEntry(text, open, block), changed: true };
+}
+
 export function readProductSigningConfig(text: string, productName: string): string | undefined {
   const block = findProductBlock(text, productName);
   return block ? readStringField(block, "signingConfig") : undefined;

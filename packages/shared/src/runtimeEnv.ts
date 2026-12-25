@@ -8,10 +8,41 @@ export const ZCODE_OHOS_RUNTIME_ENV_KEY = "ZCODE_OHOS_RUNTIME";
 // 不能用 broker socket 键：那个键在子进程 env 清洗中被剔除（防 confused-deputy），
 // 只会定向回注给名为 zcode-cua 的 server，而 OHOS 的 runtime 住在 node_repl 里。
 export const ZCODE_OHOS_CUA_RUNTIME_ENV_KEY = "ZCODE_OHOS_CUA_RUNTIME";
-// impl-04：OHOS 全盘文件权限快照（非敏感，"1"/"0"）。main 从 ArkTS 桥文件读取后注入，
-// 随 env 继承到 host/agent/Bash，让 agent 自知文件访问面。快照语义：桥文件后续变化
-// 经 watch 刷新 main env，只影响之后拉起的子进程（设置页改动以新会话生效）。
+// impl-04：OHOS 用户目录读写快照（非敏感，"1"/"0"）。判据是真实 home 实际可读
+// （services 的 isOhosRealHomeReadable），不等价于任何权限 token：用户目录权限
+// READ_WRITE_USER_FILE 是 system_grant（装机即授），全盘权限 ACCESS_USER_FULL_DISK
+// 只是可选增强。main 启动时注入，随 env 继承到 host/agent/Bash，让 agent 自知用户目录
+// 访问面；用户目录位是会话级快照，运行期间不变。
+export const ZCODE_OHOS_USER_FILE_ACCESS_ENV_KEY = "ZCODE_OHOS_USER_FILE_ACCESS";
+// impl-04：OHOS 全盘增强开关快照（非敏感，"1"/"0"）。只表示 ACCESS_USER_FULL_DISK
+// 是否已开启（用户公共路径免弹窗），不表示真实 home 读得到——判据见上面的用户目录快照。
+// agent 侧每次工具子进程 spawn 现读授权桥文件取值，不冻结在会话创建时。
 export const ZCODE_OHOS_FULL_DISK_ACCESS_ENV_KEY = "ZCODE_OHOS_FULL_DISK_ACCESS";
+// impl-04：OHOS 全盘授权桥文件路径（非敏感）。随 agent spawn env 下发，agent 侧按它
+// 现场读桥文件——全盘位在应用运行期间会变，会话级 env 快照会把「会话创建时桥文件
+// 还没落盘」冻结成整场未授权。
+export const ZCODE_OHOS_FULL_DISK_ACCESS_STATE_FILE_ENV_KEY =
+  "ZCODE_OHOS_FULL_DISK_ACCESS_STATE_FILE";
+// impl-04：两个文件访问面快照的 env 形态（"1"/"0"）由本模块统一，调用方只提供两个
+// 授权位的取值。键名与形态放在一起，避免各处各写一份字符串后漂移。
+// agent 侧的取值来源是平台事实本身（ArkTS 写的全盘授权桥文件 + 真实 home 实际可读性），
+// 由 agent spawn env 的构造处自取：host 进程由 appspawn 拉起、不继承 main 的 env。
+export function buildOhosFileAccessEnvSnapshot(values: {
+  /** 全盘增强（ACCESS_USER_FULL_DISK）是否已开启。 */
+  fullDiskAccessGranted: boolean;
+  /** 全盘授权桥文件路径；给出时一并下发，供 agent 侧现场读桥文件取值。 */
+  fullDiskAccessStateFile?: string;
+  /** 用户目录读写是否真的生效（判据：真实 home 实际可读）。 */
+  userFileAccessEnabled: boolean;
+}): Record<string, string> {
+  return {
+    [ZCODE_OHOS_FULL_DISK_ACCESS_ENV_KEY]: values.fullDiskAccessGranted ? "1" : "0",
+    [ZCODE_OHOS_USER_FILE_ACCESS_ENV_KEY]: values.userFileAccessEnabled ? "1" : "0",
+    ...(values.fullDiskAccessStateFile
+      ? { [ZCODE_OHOS_FULL_DISK_ACCESS_STATE_FILE_ENV_KEY]: values.fullDiskAccessStateFile }
+      : {}),
+  };
+}
 // impl-07：随包 hdc-direct 的总开关。打包侧据此决定是否内置资产，host 侧据此决定是否生成
 // 桥目录里的 hdc/hdc-direct/devecocli 启动器；关闭时 hdc 回落用户环境的客户端。
 const ZCODE_OHOS_HDC_BRIDGE_ENV_KEY = "ZCODE_OHOS_HDC_BRIDGE";

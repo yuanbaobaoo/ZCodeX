@@ -13,10 +13,10 @@ export const BUILT_IN_NODE_REPL_SERVER_NAME = "node_repl";
  * `node-repl-host` seed 单元携带（无 listing、不对用户露出）；Browser Use 与 Computer Use
  * 各自只贡献自己的 skill、docs 与 native 依赖 root。
  */
-export function resolveBuiltInNodeReplMcpServers(input: {
+export async function resolveBuiltInNodeReplMcpServers(input: {
   pluginOutcome: Pick<PluginLoadOutcome, "plugins">;
   workingDirectory: string;
-}): Record<string, McpServerConfig> {
+}): Promise<Record<string, McpServerConfig>> {
   const browserUsePackage = input.pluginOutcome.plugins.find(
     (plugin) => plugin.id === OFFICIAL_BROWSER_USE_PLUGIN_ID && plugin.enabled,
   );
@@ -31,7 +31,7 @@ export function resolveBuiltInNodeReplMcpServers(input: {
   );
   if (!hostPackage) return {};
 
-  const nodeRepl = createBundledMcpRuntimeConfig({
+  const nodeRepl = await createBundledMcpRuntimeConfig({
     cwd: input.workingDirectory,
     env: {
       // 领域 root 各自注入，且只在对应能力启用时注入：宿主据此决定哪一半文档可用。

@@ -50,7 +50,7 @@ describe("buildOhosTerminalZdotdirShimFiles", () => {
     expect(Object.keys(files).sort()).toEqual([".zlogin", ".zprofile", ".zshenv", ".zshrc"]);
     expect(Object.keys(files)).toEqual([".zshenv", ".zprofile", ".zshrc", ".zlogin"]);
     for (const content of Object.values(files)) {
-      expect(content).toContain("zcode-ohos 生成");
+      expect(content).toContain("ZCodeX 生成");
       expect(content.endsWith("\n")).toBe(true);
     }
   });

@@ -72,9 +72,18 @@ HAP（io.github.yuanbaobaoo.zcodex）
 - 真实 home 是**只读输入源**：位置由 `ZCODE_OHOS_REAL_HOME` 标出。有「访问全盘文件」权限时可读
   `~/.ssh/config`、采集登录 shell 环境（采集的 `HOME` 与 `cwd` 指向真实 home）；没有权限时读不到，
   主流程照常——数据根不变、不合并、不要求重启、不弹阻塞式模态、不抛错。
+- **cwd 可以是真实 home，落点必须在沙箱**：`resolveDefaultSpawnCwd()`
+  （`services/ohos/ohosSpawnCwd.ts`）在真实 home 可读时把它作为 agent spawn 的默认 cwd
+  （登录 shell 的工具链初始化要求 cwd 对 uid 可读）；真实 home 只作 cwd，不作写入目标——
+  任何相对路径写入（工作区产物、配置、会话、缓存）都要落在沙箱内的数据根
+  （`<sandboxBase>/.zcode`）下，相对路径的解析基准也必须在沙箱内。
 - 可读判据只有一条：`accessSync(realHome, R_OK | X_OK)`（`services/ohos/ohosUserShellEnv.ts` 的
   `isOhosRealHomeReadable`）。它只决定「能不能读」，不决定数据根落点。
-- 落点清单（全部在沙箱内）：`bridge/bin`、`bridge/devecocli-clt`、`bridge/hdc`、
+- HOME 的注入面只有一处例外：devecocli 启动器在自己 exec 之前把 `HOME` 指向真实 home
+  （真实 home 可读时），让 devecocli 读到它自己的登录态与签名材料
+  （[impl-07](impl-07-设备通道与调试.md) 「devecocli 的 HOME」）。该注入只作用于 devecocli 进程；
+  应用自身数据根、终端与 agent Bash 的 `HOME` 恒为应用沙箱。
+- 落点清单（全部在沙箱内）：`bridge/bin`、`bridge/devecocli-clt`、`bridge/hdc`、`bridge/toolchain-sign-state.json`、
   `v2/ohos-login-env.json`、`v2/ohos-terminal-shell`、`tmp`、`v2/credentials.json` 与私钥回退文件。
 - 真实 home 里的既有文件（用户的 `.zcode`、`.harmony`、`.ssh/config`、rc 等）应用只读不写：
   用户目录里 hdc 客户端的默认状态目录 `~/.harmony` 里的状态文件复制进沙箱，源文件保留在原处。
@@ -111,11 +120,16 @@ HAP（io.github.yuanbaobaoo.zcodex）
   格式 v3 = `{version, capturedAt, shell, cwd, env}`。
 - 应用（host）：PATH 用快照整体替换，其余键覆盖；`SHELL_EXPORT_SKIP_KEYS` 保护
   HOME/XDG/TMPDIR 这些应用自己管的键。没有快照就保持引导自身的 PATH。
+- 应用（main）：采集落盘成功后，把同一份快照再应用进 main 的 `process.env`，写入路径与引导注入
+  同一条（`applyOhosUserShellEnvToProcessEnv`）。引导期快照尚未落盘时 main 只有桥目录 PATH，
+  回灌之后 main 的 PATH 才含用户目录、`DEVECO_CLI_CLT_PATH` 才在 env 里；终端 broker 与
+  Agent Bash 的 Node 解析都依赖它。
 - 时序：main 在首个 Host spawn 前等快照落盘（`awaitRuntimeEnvReady`，4s 超时）。采集只在 main
   做：host 视图里没有 `/usr/bin/zsh`，而 main 的异步 spawn 不会触发 clone3 SIGSYS。
 
 ```
 main 引导 ── 采集 v3（cwd=realHome, 最小基线） ──落盘──► <sandbox>/.zcode/v2/ohos-login-env.json
+          └─ 落盘成功 ──► 回灌 main 的 process.env（PATH 整体替换 + 用户键覆盖）
 host 引导 ── 有快照：PATH 整体替换 + 用户键覆盖；无快照：保持引导 PATH ──► agent Worker / Bash
 终端      ── main 域 spawn /usr/bin/zsh -il（env 随 spawn 消息下发：快照 PATH/LD_PRELOAD/TMPDIR）
 （快照由 main 每次启动重写；host 启动读到的可能是上一次的，下次启动自愈）
@@ -131,30 +145,64 @@ host 引导 ── 有快照：PATH 整体替换 + 用户键覆盖；无快照�
   走。host 引导另建 `/data/storage/el2/base/files/tmp`，经 `ZCODE_OHOS_SOCKET_DIR` 下发，
   node-repl broker 优先用它。
 
-### 8. 缺 `/usr/bin/env`：用 exec shim 改写 shebang
+### 8. shebang 解释器按视图可见：exec shim 改写 shebang
 
-- 约束：agent 视图没有 `/usr/bin/env`，包管理器装的 shim 脚本（`#!/usr/bin/env node`）跑不起来。
+- 约束：`/usr/bin` 的可见性随进程视图而变（真机实测）。
+  - **agent Bash 与 broker 终端会话**（appspawn 域）：`/usr/bin` 是已填充的真实目录，`/usr/bin/env`
+    可执行，`/bin/sh` 存在且可执行。
+  - **普通 `hdc shell` 视图**（uid 2000）：`/usr/bin` 不可列，`/usr/bin/env` 不可执行，`/bin/sh`
+    存在且可执行。
+  - **nativespawn 域**（Renderer / NodeService / Host）：`/usr/bin` 是 0411 空挂载，readdir 报 EACCES。
+    包管理器装的 shim 脚本（`#!/usr/bin/env node`）的解释器只在部分视图下存在。
 - 做法：host 引导注入 `LD_PRELOAD=<bundle libs>/libzcode_exec_shim.so`（`native/ohos-exec-shim`），
   Bash / MCP / 插件子进程执行脚本时，把缺失解释器的 shebang 改写为 `/bin/env …` 交给 PATH 解析。
-- 说明：解释器存在时透明。
+- 说明：解释器存在时透明（appspawn 域的 `/usr/bin/env` 直接命中）。
 
 ### 9. 终端：Main 起 broker，broker 持有系统 zsh
 
-- 约束：native child（nativespawn）域没有 `/usr/bin`，也禁止 exec 非系统 ELF；Host 是 utility
-  进程，看不到 `/usr/bin`、也不能 forkpty；只有 main 域有系统 `/usr/bin/zsh`，但产品明确否决
-  由 Main 托管 zsh（终端服务所有者仍是 Host）。
-- 做法：main 用**用户 CLT Node**（`DEVECO_CLI_CLT_PATH` 或 `~/local/commandline-tools*` 下的
-  `tool/node/bin/node`）拉起普通子进程 `ohos-terminal-broker.mjs`；broker 持有
+- 约束：nativespawn 域（Renderer / NodeService / Host）没有 `/usr/bin`，也禁止 exec 非系统
+  ELF；Host 是 utility 进程，看不到 `/usr/bin`、也不能 forkpty；appspawn 域（main 与它的普通
+  子进程：终端 broker、agent Bash 的 shell 链）有系统 `/usr/bin/zsh`，但产品明确否决由 Main
+  托管 zsh（终端服务所有者仍是 Host）。
+- 做法：main 用**用户 Node 运行时**拉起普通子进程 `ohos-terminal-broker.mjs`。运行时候选按
+  优先级排列：CLT 根下的 `tool/node/bin/node` → `node/bin/node`（CLT 根来自 env 的
+  `DEVECO_CLI_CLT_PATH` → env 的 `COMMAND_LINE_TOOL_PATH` → 登录 shell 快照文件里的
+  `DEVECO_CLI_CLT_PATH`），再是 PATH 上逐目录的 `node`。快照是用户环境的唯一来源（快照 v3 注入
+  main/host 的 `process.env`），冷启动阶段 main 的 env 里还没有这两个变量时按快照文件解析，
+  不等下一次启动。候选逐个**真实 exec 试跑**：能真正起进程才算可执行——执行位（`X_OK`）不作为
+  判据，平台按签名或脚本形态拒绝 exec 时执行位照样是 0755；试跑失败时 `spawn` 的 `error` 事件
+  带平台给的真实原因（`EACCES` 等），据此判为不可执行并回退到下一个候选，CLT 根下的 node 不可
+  执行时用 PATH 上可执行的 node 启动 broker 脚本。broker 持有
   `/usr/bin/zsh -il`，用 `ohos-pty` JSON 行协议在 stdio 上提供服务。Host 仍是终端服务所有者，
   经专用 MessagePort 与 broker 通信（`createOhosPtyRelayClient`）。broker 另开一个 loopback
-  TCP exec 通道供 Agent Bash 使用：沙箱 wrapper `zsh` 把 `-c/-lc` 转成 broker 的 `zsh -ilc`，
+  TCP exec 通道供 Agent Bash 使用：沙箱 wrapper 把 `-c/-lc` 转成 broker 的 `zsh -ilc`，
   `SHELL` 指向该 wrapper。
-- 依赖：**CLT Node 是用户提供的**，不是随包保证。`resolveCltNodePath()` 找不到时明确
-  `spawn-failed`（终端提示失败、Agent Bash 报错），**不回退 Main 托管 zsh**。
+- wrapper 产物：应用沙箱 `zcode-terminal/zsh`（`#!/bin/sh` 启动器）与同目录
+  `zcode-terminal/zsh.js`（Node body，连 broker 的 exec 通道）。启动器不写死 Node 路径，每次执行
+  时按当前环境解析：① `DEVECO_CLI_CLT_PATH` → ② `COMMAND_LINE_TOOL_PATH`（两者都按
+  `tool/node/bin/node` → `node/bin/node` 取）→ ③ 按 PATH 上的 `hdc`/`ohpm`/`hvigorw` 反推 CLT 根
+  （跳过 `*/.zcode/bridge/*` 与 `*/data/storage/*`，再用 `node/bin/node`、`ohpm/bin/pm-cli.js`、
+  `hvigor/bin/hvigorw.js`、`sdk/default/openharmony/toolchains/hdc`、`sdk/` 五项校验确认）→
+  ④ PATH 上逐目录找 `node`。每个候选都按**真实 exec 试跑**判定（能起进程才算可执行，执行位不作为
+  判据）：CLT 根下的 node 不可执行时回退到 PATH 上的 `node`，不直接 exec 不可执行的候选；
+  候选存在但都不可执行时 stderr 报 `node runtime exists but is not executable: <候选路径> (<原因>)`，
+  一个候选都没有时 stderr 报 `node runtime not found`，两种情况都 `exit 127`。
+- wrapper 的 argv 契约：最后一个 argv 是要执行的命令，启动器把全部 argv 原样透传给 `zsh.js`
+  （`zsh.js` 按同一契约取最后一个 argv）。终端侧仍是 broker 持有真正的 `/usr/bin/zsh`。
+- 依赖：**Node 运行时是用户提供的**，不是随包保证。候选按上面三个来源解析 CLT 根、再取 PATH 上的
+  `node`；一个候选都没有时明确 `spawn-failed`（终端提示失败、Agent Bash 报错），
+  main 日志给出 `CLT Node not found; terminal broker unavailable (set DEVECO_CLI_CLT_PATH)`，
+  **不回退 Main 托管 zsh**。wrapper 启动器的 Node 解析发生在 Agent 侧、与 broker 进程的运行时相互
+  独立：CLT 升级或移动后，Agent Bash 下一次执行重新解析即可恢复，不需要重启应用。
+- 失败路径：broker 的每次 `spawn` 都挂 `error` 监听，失败只转成日志与状态，**不冒泡成主进程未
+  捕获异常**（未捕获异常会让 Electron 弹错误框，工作区服务随之退出）。候选都不可执行时 broker
+  保持不可用状态：终端请求收到 `ohos-pty/spawn-failed`，消息形如 `OHOS terminal broker runtime
+unavailable (node runtime exists but is not executable: <候选路径> (EACCES: spawn <候选路径>
+EACCES))`；Host 仍是终端服务所有者，不因 broker 起不来而退出。
 - 代码：`desktopOhosTerminalBroker.ts`（起 broker / 写 wrapper / 附着 MessagePort）+
   `ohosTerminalPty.ts`（Host 侧协议与客户端）。模拟器上 `shouldAttachOhosTerminalBroker()`
   为 false（`isOhosEmulatorRuntime`），即模拟器没有终端 broker。
-- 说明：Main 在引导阶段写好 broker 脚本（数据根 `terminal/ohos-terminal-broker.mjs`）和 Agent Bash 的 wrapper（应用沙箱 `zcode-terminal/zsh`，因为 Host/Agent 与 Main 的 uid 不同，用户 home 下的脚本可能不可执行），重启即重写，幂等。
+- 说明：Main 在引导阶段写好 broker 脚本（数据根 `terminal/ohos-terminal-broker.mjs`）和 Agent Bash 的 wrapper 产物（应用沙箱 `zcode-terminal/zsh` + `zcode-terminal/zsh.js`，因为 Host/Agent 与 Main 的 uid 不同，用户 home 下的脚本可能不可执行），每次启动按当前环境重建、内容一致不重写，幂等。wrapper 目录里只保留这两个产物：单个 `zsh` 的形态被识别并清掉后按新形态重建。
 - 应用内终端的 PATH 钉扎：broker 在 `-il`/`-ilc` 两处 spawn 的 env 里设 `ZDOTDIR=<垫片>` 与
   `ZCODE_OHOS_REAL_ZDOTDIR`；垫片（应用沙箱 `zcode-terminal/zdotdir/`，main 按当前桥目录重建）
   逐个启动文件接力：用户的 `.zshenv`/`.zprofile`/`.zshrc`/`.zlogin` 照常执行（期间看到真实
@@ -352,6 +400,28 @@ ohos.permission.MICROPHONE`）触发，应用侧只需在 `module.json5` 声明�
   否则菜单出现两个“退出”；win/linux 仍由托盘模板提供。
 - 验证：用 GLM-5.3-Flash 完成打开页面、读正文、输入、点击、截图（1280×720）；
   详见 [summary-01](../summary/summary-01-上游能力与鸿蒙新增.md) 的 C2 清单。
+
+### 23. 搜索工具（rg / bfs / ugrep）的解析
+
+- 做法：`findRuntimeToolBinary()`（`services/runtime-tools/runtimeToolResolver.ts`）按
+  **显式 `ZCODE_RG_BINARY` / `ZCODE_BFS_BINARY` / `ZCODE_UGREP_BINARY` → PATH → 随包产物**
+  三级解析；PATH 取登录 shell 快照的 PATH（无快照时取进程 PATH）。
+- **最终 PATH 的优先级不变量**：`buildRuntimeProcessEnvPatch()`（`services/runtime-tools/runtimeCommandEnv.ts`）
+  组装 Agent runtime 的最终 PATH 时按「应用自有目录 → 工具目录 → 其余目录」三段排序。
+  应用自有目录 = 应用数据根下的随包桥目录（`<数据根>/bridge/bin`，承载 `hdc` /
+  `hdc-direct` / `devecocli` 启动器）与预装工具 binDir（`<数据根>/preinstalled-tools/<发布身份>/bin`）；
+  两者恒排在前一段，**必须优先于任何用户目录**。工具目录注入只把用户目录往后压，不得让用户目录
+  越过应用自有目录——用户自装的同名命令（如用户自己的 `devecocli`）不遮蔽随包启动器，
+  设备通道对 Agent 始终可用。
+- 应用自有目录**恒在最终 PATH 的最前**，两个成员都可能为空：预装工具 binDir 在鸿蒙没有可用目标时
+  只剩目录本身、没有入口文件（清单只登记 darwin/win32 资源，见 §20），空目录不遮蔽任何命令。
+  段内顺序是预装工具 binDir 在前、随包桥目录在后（预装工具 binDir 由 agent spawn 侧前置，桥目录
+  由 host 引导前置）；桥目录是 `hdc` / `hdc-direct` / `devecocli` 启动器的唯一来源。
+- 工具解析用的 PATH 与最终 PATH 同源：解析发生在「应用自有目录 + 其余目录」上，解析出的工具
+  目录按解析结果排在其余目录之前，所以 `ZCODE_*_BINARY` 指向的二进制与 Agent Bash 里
+  `command -v rg` / `bfs` / `ugrep` 实际执行的是同一个。
+- 约束：随包产物在装机态位于 resfile 内、没有执行位，`X_OK` 判定不通过就被跳过；PATH 里没有
+  可执行副本时按未安装处理——`find` / `grep` 回落系统命令（见「已知限制」）。
 
 ## 已知限制
 

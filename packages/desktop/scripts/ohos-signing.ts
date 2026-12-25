@@ -17,8 +17,23 @@ import { ensureOhosAppJson5, readOhosBundleName, withAppBundleName } from "./oho
 
 // 开发包签名组名（build-profile 的 dev product 指向它）。
 export const DEV_SIGNING_CONFIG = "dev";
-// devecocli 的材料落点（~/.ohos/config/dev_*.p7b）。
-export const OHOS_SIGNING_CONFIG_DIR = join(process.env.HOME?.trim() || "", ".ohos", "config");
+// devecocli 生成调试签名用的 product：devecocli 的默认 product 是 default，材料落在
+// <product>_<bundleName>_<hash>=.p7b。
+export const DEVECO_DEBUG_SIGN_PRODUCT = "default";
+
+/**
+ * devecocli 的有效 HOME：应用内由 devecocli 启动器决定（ZCODE_OHOS_DEVECOCLI_HOME，真实 home
+ * 可读时是真实 home），其余场景沿用进程 HOME。材料目录跟着它走——devecocli 按 $HOME 解析
+ * ~/.ohos/config，不看 XDG_CONFIG_HOME。
+ */
+export function resolveOhosSigningHome(env: NodeJS.ProcessEnv = process.env): string {
+  return env.ZCODE_OHOS_DEVECOCLI_HOME?.trim() || env.HOME?.trim() || "";
+}
+
+/** devecocli 的签名材料目录：<devecocli HOME>/.ohos/config。 */
+export function resolveOhosSigningConfigDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(resolveOhosSigningHome(env), ".ohos", "config");
+}
 
 // 读取 devecocli 生成的 .p7b（PKCS#7 内嵌 JSON）：包名、失效时间、授权设备 UDID。
 interface DebugProfile {
@@ -87,9 +102,44 @@ export function deviceUdid(hdcPath: string, serial: string): string | null {
   return match ? match[0].toUpperCase() : null;
 }
 
+// devecocli 生成的调试 profile 文件名：<product>_<bundleName>_<hash>=.p7b。product 由
+// devecocli 决定（默认 default），判定不写死前缀，按 <product>_* 泛化扫描。
+const DEV_SIGNING_PROFILE_PATTERN = /^[^_]+_/u;
+
+/** 一个已解析的调试 profile 候选。 */
+export interface DebugProfileCandidate {
+  /** 材料文件名。 */
+  name: string;
+  /** profile 内嵌 JSON 解析出的信息。 */
+  info: DebugProfile;
+}
+
+/**
+ * 复用判据 (bundleName, UDID 集合, notAfter)：profile 绑定同一个 bundleName、未过期
+ * （validity.not-after）、且 debug-info.device-ids 覆盖本次要签的设备时命中即复用，不重新生成。
+ */
+export function selectReusableDebugProfile(
+  candidates: readonly DebugProfileCandidate[],
+  {
+    bundleName,
+    udids,
+    now = Date.now(),
+  }: { bundleName: string; udids: readonly string[]; now?: number },
+): DebugProfileCandidate | null {
+  const wanted = udids.map((udid: string) => udid.toUpperCase());
+  return (
+    candidates.find(
+      ({ info }) =>
+        info.bundleName === bundleName &&
+        (info.notAfter === null || info.notAfter * 1000 > now) &&
+        wanted.every((udid: string) => info.deviceIds.includes(udid)),
+    ) ?? null
+  );
+}
+
 // 本地 dev 签名可用性检查：dev profile 必须绑定开发包名、未过期、覆盖给定设备。
 export async function devSigningProblem({
-  materialsDir = OHOS_SIGNING_CONFIG_DIR,
+  materialsDir = resolveOhosSigningConfigDir(),
   bundleName,
   udids,
   now = Date.now(),
@@ -102,34 +152,28 @@ export async function devSigningProblem({
   const wanted = udids.map((udid: string) => udid.toUpperCase());
   const profiles = (await pathExists(materialsDir))
     ? (await readdir(materialsDir)).filter(
-        (name) => name.startsWith(`${DEV_SIGNING_CONFIG}_`) && name.endsWith(".p7b"),
+        (name) => name.endsWith(".p7b") && DEV_SIGNING_PROFILE_PATTERN.test(name),
       )
     : [];
-  if (profiles.length === 0) return "没有 dev 签名材料（应存在 dev_*.p7b）";
-  const bound = (
+  if (profiles.length === 0) return "没有 dev 签名材料（应存在 <product>_*.p7b）";
+  const candidates = (
     await Promise.all(
       profiles.map(async (name) => ({
         name,
         info: await readDebugProfile(join(materialsDir, name)),
       })),
     )
-  ).flatMap(({ name, info }) => (info && info.bundleName === bundleName ? [{ name, info }] : []));
+  ).flatMap(({ name, info }) => (info ? [{ name, info }] : []));
+  const bound = candidates.filter(({ info }) => info.bundleName === bundleName);
   if (bound.length === 0) return `没有绑定 ${bundleName} 的 profile`;
-  const usable = bound.filter(
-    ({ info }) =>
-      (info.notAfter === null || info.notAfter * 1000 > now) &&
-      wanted.every((udid: string) => info.deviceIds.includes(udid)),
-  );
-  if (usable.length === 0) {
-    return bound
-      .map(({ info }) => {
-        const expired = info.notAfter !== null && info.notAfter * 1000 <= now;
-        const missing = wanted.filter((udid: string) => !info.deviceIds.includes(udid));
-        return expired ? "已过期" : `未覆盖设备 ${missing.join("、") || "(未知)"}`;
-      })
-      .join("；");
-  }
-  return null;
+  if (selectReusableDebugProfile(bound, { bundleName, udids, now })) return null;
+  return bound
+    .map(({ info }) => {
+      const expired = info.notAfter !== null && info.notAfter * 1000 <= now;
+      const missing = wanted.filter((udid: string) => !info.deviceIds.includes(udid));
+      return expired ? "已过期" : `未覆盖设备 ${missing.join("、") || "(未知)"}`;
+    })
+    .join("；");
 }
 
 // 生成 dev 调试签名并回填 build-profile；材料可用时直接返回。
@@ -163,10 +207,10 @@ export async function ensureDevSigningMaterials({
   }
 
   log?.(
-    `dev 调试签名需要生成（${reason}）：devecocli signature generate --product ${DEV_SIGNING_CONFIG}`,
+    `dev 调试签名需要生成（${reason}）：devecocli signature generate --product ${DEVECO_DEBUG_SIGN_PRODUCT}`,
   );
   withAppBundleName(ohosRoot, bundleName, () => {
-    const args = ["signature", "generate", "--product", DEV_SIGNING_CONFIG];
+    const args = ["signature", "generate", "--product", DEVECO_DEBUG_SIGN_PRODUCT];
     if (force) args.push("--force");
     const result = spawnSync("devecocli", args, {
       cwd: ohosRoot,

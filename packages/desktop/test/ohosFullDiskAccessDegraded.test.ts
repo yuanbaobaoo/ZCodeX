@@ -1,4 +1,4 @@
-// spec：specs/ohos-port/impl/impl-03 §4、impl-04 —— 无全盘权限时的降级行为
+// spec：specs/ohos-port/impl/impl-03 §4、impl-04 —— 读不到真实 home 时的降级行为
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -34,6 +34,7 @@ const ENV_KEYS = [
   "ZCODE_OHOS_REAL_HOME",
   "ZCODE_OHOS_RUNTIME",
   "ZCODE_OHOS_FULL_DISK_ACCESS",
+  "ZCODE_OHOS_USER_FILE_ACCESS",
   "ZCODE_OHOS_HDC_BRIDGE",
   "ZCODE_HDC_TARGET",
   "TMPDIR",
@@ -51,7 +52,7 @@ function restoreEnv(saved: Map<string, string | undefined>): void {
   }
 }
 
-describe("无全盘权限的降级行为", () => {
+describe("读不到真实 home 的降级行为", () => {
   it("数据根恒落应用沙箱：HOME、数据根、ZCODE_HOME 与 TMPDIR 都在沙箱 base 下", async () => {
     const { OHOS_SANDBOX_FILES, applyOhosDataRootEnvPatch, resolveOhosDataRootEnvPatch } =
       await import("@zcode/services/ohos-dev-data-root");
@@ -72,9 +73,9 @@ describe("无全盘权限的降级行为", () => {
     expect(env.ZCODE_DATA_BASE_DIR).toBe(OHOS_SANDBOX_FILES);
   });
 
-  it("早引导在无全盘权限时不抛，数据根恒落沙箱", async () => {
+  it("早引导在真实 home 读不到时不抛，数据根恒落沙箱", async () => {
     const saved = saveEnv();
-    const missingHome = join(makeTempDir("zcode-ohos-home-"), "not-readable");
+    const missingHome = join(makeTempDir("zcodex-home-"), "not-readable");
     try {
       for (const key of ENV_KEYS) delete process.env[key];
       process.env.ZCODE_OHOS_RUNTIME = "1";
@@ -90,6 +91,8 @@ describe("无全盘权限的降级行为", () => {
       expect(process.env.ZCODE_HOME).toBe(join(OHOS_SANDBOX_FILES, ".zcode"));
       // 真实 home 只作只读输入源标识。
       expect(process.env.ZCODE_OHOS_REAL_HOME).toBe(missingHome);
+      // 用户目录读写快照：真实 home 读不到时为 "0"，与全盘增强开关无关。
+      expect(process.env.ZCODE_OHOS_USER_FILE_ACCESS).toBe("0");
     } finally {
       restoreEnv(saved);
       vi.resetModules();
@@ -98,7 +101,7 @@ describe("无全盘权限的降级行为", () => {
 
   it("无快照时保持引导 PATH，不重放 rc", async () => {
     const { applyOhosUserShellEnvToProcessEnv } = await import("@zcode/services/ohos");
-    const sandboxBase = makeTempDir("zcode-ohos-snapshot-");
+    const sandboxBase = makeTempDir("zcodex-snapshot-");
     const saved = saveEnv();
     try {
       // 关掉随包桥：桥目录不会被创建，PATH 前置不会发生。
@@ -131,12 +134,26 @@ describe("无全盘权限的降级行为", () => {
 
     const { buildOhosFullDiskAccessStatus } =
       await import("../src/main/desktopOhosFullDiskAccess.js");
-    expect(buildOhosFullDiskAccessStatus(true)).toEqual({ supported: true, granted: true });
-    expect(buildOhosFullDiskAccessStatus(false)).toEqual({ supported: true, granted: false });
+    // 全盘增强与用户目录实际可读是两个互不等的授权位（impl-04）。
+    expect(buildOhosFullDiskAccessStatus(true, true)).toEqual({
+      supported: true,
+      granted: true,
+      realHomeReadable: true,
+    });
+    expect(buildOhosFullDiskAccessStatus(false, false)).toEqual({
+      supported: true,
+      granted: false,
+      realHomeReadable: false,
+    });
+    expect(buildOhosFullDiskAccessStatus(false, true)).toEqual({
+      supported: true,
+      granted: false,
+      realHomeReadable: true,
+    });
   });
 
   it("授权状态变化只推授权位，不带任何重启或迁移语义", async () => {
-    const dir = makeTempDir("zcode-ohos-fda-");
+    const dir = makeTempDir("zcodex-fda-");
     const statePath = join(dir, "full-disk-access.json");
     writeFileSync(statePath, JSON.stringify({ granted: true, updatedAt: 1 }), "utf8");
     const seen: boolean[] = [];

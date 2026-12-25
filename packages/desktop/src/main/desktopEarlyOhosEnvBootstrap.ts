@@ -1,6 +1,10 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { isOhosRuntime, ZCODE_OHOS_FULL_DISK_ACCESS_ENV_KEY } from "@zcode/shared";
+import {
+  isOhosRuntime,
+  ZCODE_OHOS_FULL_DISK_ACCESS_ENV_KEY,
+  ZCODE_OHOS_USER_FILE_ACCESS_ENV_KEY,
+} from "@zcode/shared";
 import { loadNodeSqlite } from "@zcode/shared/nodeSqliteCompat";
 import { installOhosNodeRuntimeCompat } from "@zcode/shared/ohos-node-runtime-compat";
 import {
@@ -17,7 +21,7 @@ import {
   writeOhosTerminalShellHint,
 } from "@zcode/services/ohos-login-snapshot";
 import { resolveOhosZshPath } from "./desktopRuntimeEnv.js";
-import { readOhosFullDiskAccessGrantedSync } from "./desktopOhosFullDiskAccess.js";
+import { readOhosFullDiskAccessStateSync } from "./desktopOhosFullDiskAccess.js";
 
 // 鸿蒙早期引导：必须在任何子进程 spawn 前执行（index.ts 顶部求值）。GUI 继承不到登录
 // shell 环境，main/host 各自应用快照；数据根恒落应用沙箱，真实 home 只作只读输入源
@@ -34,17 +38,22 @@ export function bootstrapOhosRuntimeEnv(): void {
   }
 
   // 数据根恒落应用沙箱（impl-03 §4）：应用自身产物（桥目录、凭据、会话、日志、快照）
-  // 一律写沙箱，卸载即随沙箱清空。真实 home 只作只读输入源：有全盘权限时可读
+  // 一律写沙箱，卸载即随沙箱清空。真实 home 只作只读输入源：读得到时可读
   // ~/.ssh/config 与登录 shell 环境，读不到不影响数据根，也不阻塞启动。
   const realHome = resolveOhosRealHome();
-  // 全盘权限快照（impl-04）：host/agent/Bash 经 env 继承自知文件访问面。此处早于
-  // 首窗，桥文件可能尚未由 ArkTS 写入（按未授权报）；IPC watch 回调会刷新本值，
+  // 全盘增强快照（impl-04）：ACCESS_USER_FULL_DISK 是否已开启（用户公共路径免弹窗），
+  // 不表示真实 home 读得到。host/agent/Bash 经 env 继承自知文件访问面。此处早于
+  // 首窗，桥文件可能尚未由 ArkTS 写入：桥文件缺失时状态未知，不能写成确定性的 "0"
+  // （「还没写」不等于「未授权」），该键留空；桥文件出现后由 IPC watch 回调补写，
   // 之后拉起的子进程拿到纠正后的快照。
-  process.env[ZCODE_OHOS_FULL_DISK_ACCESS_ENV_KEY] = readOhosFullDiskAccessGrantedSync()
-    ? "1"
-    : "0";
+  const fullDiskAccessGranted = readOhosFullDiskAccessStateSync();
+  if (fullDiskAccessGranted !== undefined) {
+    process.env[ZCODE_OHOS_FULL_DISK_ACCESS_ENV_KEY] = fullDiskAccessGranted ? "1" : "0";
+  }
   // 真实 home 的可读判据：只决定能不能读，不决定数据根落点。
   const realHomeReadable = realHome ? isOhosRealHomeReadable(realHome) : false;
+  // 用户目录读写快照（impl-04）：判据是真实 home 实际可读，与全盘权限无关。
+  process.env[ZCODE_OHOS_USER_FILE_ACCESS_ENV_KEY] = realHomeReadable ? "1" : "0";
   // 开发包数据根（impl-08）：标记存在才生效，正式包保持 {HOME}/.zcode。
   let devRoot: string | null = null;
   // 追踪日志经 Electron 适配层进 hilog（tag Electron）：装机排障用，记录分支与
@@ -96,6 +105,14 @@ export function bootstrapOhosRuntimeEnv(): void {
     ohosLoginShellSnapshotReady = refreshOhosLoginShellSnapshot(realHome, OHOS_SANDBOX_FILES).then(
       (captured) => {
         console.error(`[ohos-bootstrap] login shell snapshot v3 captured=${captured}`);
+        // 采集落盘后回灌 main 的 process.env：快照是唯一用户环境来源，引导期它还没落盘，
+        // main 此时只有桥目录 PATH，用户目录与 DEVECO_CLI_CLT_PATH 都不在 env 里。
+        // 写入路径与引导注入同一条（applyOhosUserShellEnvToProcessEnv），不另开写入点。
+        if (captured) {
+          applyOhosUserShellEnvToProcessEnv((message) => {
+            console.error(`[ohos-bootstrap] ${message}`);
+          });
+        }
         return captured;
       },
       (error) => {

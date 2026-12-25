@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 function makeAppDir(): { appDir: string; marker: string } {
-  const appDir = mkdtempSync(join(tmpdir(), "zcode-ohos-dev-identity-"));
+  const appDir = mkdtempSync(join(tmpdir(), "zcodex-dev-identity-"));
   roots.push(appDir);
   return { appDir, marker: join(appDir, "dev-identity.json") };
 }
@@ -112,7 +112,7 @@ const HOST_ENV_KEYS = [
 
 describe("ohos host 数据根", () => {
   it("真实 home 可读时：数据根仍落沙箱，真实 home 只作只读输入源标识", () => {
-    const home = mkdtempSync(join(tmpdir(), "zcode-ohos-host-sandbox-"));
+    const home = mkdtempSync(join(tmpdir(), "zcodex-host-sandbox-"));
     roots.push(home);
     const saved = new Map<string, string | undefined>(
       HOST_ENV_KEYS.map((key) => [key, process.env[key]]),
@@ -139,7 +139,7 @@ describe("ohos host 数据根", () => {
   });
 
   it("真实 home 建不出 .zcode/tmp 时：数据根与 HOME 仍落沙箱", () => {
-    const home = mkdtempSync(join(tmpdir(), "zcode-ohos-host-blocked-"));
+    const home = mkdtempSync(join(tmpdir(), "zcodex-host-blocked-"));
     roots.push(home);
     // .zcode 建成普通文件：真实 home 里放不下应用产物，等价于无全盘权限。
     writeFileSync(join(home, ".zcode"), "not-a-directory", "utf-8");
@@ -167,7 +167,7 @@ describe("ohos host 数据根", () => {
   });
 
   it("真实 home 不可读时：启动不抛，TMPDIR 落沙箱内的 tmp", () => {
-    const home = mkdtempSync(join(tmpdir(), "zcode-ohos-host-unreadable-"));
+    const home = mkdtempSync(join(tmpdir(), "zcodex-host-unreadable-"));
     roots.push(home);
     const saved = new Map<string, string | undefined>(
       HOST_ENV_KEYS.map((key) => [key, process.env[key]]),

@@ -3,8 +3,17 @@
 //（specs/ohos-port/impl/impl-05）。ArkTS DeviceProfileWriter 是 profile 的唯一写者。
 
 // ArkTS DeviceProfileWriter 在每次启动写入沙箱的设备画像（模拟器判定的唯一事实）。
+// type 判据：写入端写 `zcodex-device-profile`；解析端同时接受 `zcodex-device-profile`
+// 与 `zcode-ohos-device-profile`，设备上已存在的画像照常解析，模拟器判定不回落真机。
+type OhosDeviceProfileType = "zcodex-device-profile" | "zcode-ohos-device-profile";
+
+const OHOS_DEVICE_PROFILE_TYPES: readonly OhosDeviceProfileType[] = [
+  "zcodex-device-profile",
+  "zcode-ohos-device-profile",
+];
+
 export interface OhosDeviceProfile {
-  type: "zcode-ohos-device-profile";
+  type: OhosDeviceProfileType;
   // @ohos.deviceInfo.productModel：模拟器镜像恒为 "emulator"，真机为型号（HAD-W32）。
   productModel: string;
   // @ohos.deviceInfo.hardwareModel：与 productModel 同源的辅判据。
@@ -43,6 +52,12 @@ export function resolveOhosDeviceProfilePaths(params: {
   return { profileCandidates: candidates };
 }
 
+/** 画像的 type 判据：两种取值都接受，其余判废。 */
+function parseOhosDeviceProfileType(value: unknown): OhosDeviceProfileType | undefined {
+  if (typeof value !== "string") return undefined;
+  return OHOS_DEVICE_PROFILE_TYPES.find((type) => type === value);
+}
+
 // 解析并校验 profile：结构不符一律判废（调用方按真机处理，绝不降级）。
 export function parseOhosDeviceProfile(raw: string): OhosDeviceProfile | undefined {
   let parsed: unknown;
@@ -53,13 +68,14 @@ export function parseOhosDeviceProfile(raw: string): OhosDeviceProfile | undefin
   }
   if (typeof parsed !== "object" || parsed === null) return undefined;
   const record = parsed as Record<string, unknown>;
-  if (record.type !== "zcode-ohos-device-profile") return undefined;
+  const type = parseOhosDeviceProfileType(record.type);
+  if (!type) return undefined;
   if (typeof record.productModel !== "string" || !record.productModel.trim()) return undefined;
   if (typeof record.hardwareModel !== "string" || !record.hardwareModel.trim()) return undefined;
   if (typeof record.deviceType !== "string" || !record.deviceType.trim()) return undefined;
   if (typeof record.writtenAt !== "number" || !Number.isFinite(record.writtenAt)) return undefined;
   return {
-    type: "zcode-ohos-device-profile",
+    type,
     productModel: record.productModel,
     hardwareModel: record.hardwareModel,
     deviceType: record.deviceType,

@@ -303,7 +303,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
             pluginTemplates,
           ).profiles;
     const pluginRuntimeFeatures = resolvePluginRuntimeFeatures(pluginOutcome);
-    const builtInMcpServers = resolveBuiltInNodeReplMcpServers({
+    const builtInMcpServers = await resolveBuiltInNodeReplMcpServers({
       pluginOutcome,
       workingDirectory,
     });

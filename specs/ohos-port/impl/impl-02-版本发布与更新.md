@@ -8,7 +8,7 @@
 
 - 应用内查 GitHub 最新 release；
 - 发现新版本弹窗展示更新日志；
-- 点「前往下载」用系统浏览器打开发布页，用户自己下载 HAP、签名、安装。
+- 点「前往下载」用系统浏览器打开发布页，用户自己下载 `.app` 并本地安装。
 
 ## 1 版本号规则
 
@@ -23,11 +23,12 @@
 }
 ```
 
-| 场景                     | versionName                 | versionCode   | 产物名                                            |
-| ------------------------ | --------------------------- | ------------- | ------------------------------------------------- |
-| `ohos:bundle`，patch = 8 | `4.0.0-ohos-patch8`         | 40,000,508    | `ZCode-4.0.0-patch8-ohos-arm64-unsigned.hap`      |
-| `ohos:bundle`，patch = 0 | `4.0.0`（基线，不带补丁号） | 40,000,000    | `ZCode-4.0.0-ohos-arm64-unsigned.hap`             |
-| `ohos:run`（dev）        | `4.0.0-ohos-patch8-dev`     | 1,000,000,000 | 不产资产，包名 `…zcodex.dev`、桌面名 `ZCodeX-dev` |
+| 场景                      | versionName                 | versionCode   | 产物名                                            |
+| ------------------------- | --------------------------- | ------------- | ------------------------------------------------- |
+| `ohos:bundle`，patch = 8  | `4.0.0-ohos-patch8`         | 40,000,508    | `ZCode-4.0.0-patch8-ohos-arm64-unsigned.hap`      |
+| `ohos:bundle`，patch = 0  | `4.0.0`（基线，不带补丁号） | 40,000,000    | `ZCode-4.0.0-ohos-arm64-unsigned.hap`             |
+| `ohos:release`，patch = 8 | `4.0.0-ohos-patch8`         | 40,000,508    | `ZCode-4.0.0-patch8-ohos-arm64.app`               |
+| `ohos:run`（dev）         | `4.0.0-ohos-patch8-dev`     | 1,000,000,000 | 不产资产，包名 `…zcodex.dev`、桌面名 `ZCodeX-dev` |
 
 - **versionCode 公式**：`(major*10000 + minor*100 + patch) * 1000 + seq`；seq 取值 base/dev = 0、fix = N（1–499）、patch = 500+N（501–999）。
 - **单调性**：`4.0.0-ohos-patch8` = 40,000,508 < `4.0.1` = 40,010,000，跨基线恒增；int32 范围内（major ≤ 214）。
@@ -49,9 +50,25 @@
 1. 改 `package.json` 的 `ohos.patch`（同步上游后改 `version`，补丁序号按需归 1）；
 2. 写 `.github/release-notes/v<versionName>.md`；
 3. 提交代码，打同名 tag，push 代码与 tag；
-4. GitHub CI 被 tag 触发 → `pnpm ohos:release`（默认签名组无材料时出未签名包）→ 产物名与安装包版本都来自 `package.json`。
+4. GitHub CI 被 tag 触发 → `pnpm ohos:release`（产出签名 `.app`）→ 产物名与安装包版本都来自 `package.json`。
 
 产物名用 `ohosArtifactVersionFromTag()` 把 tag 转成 `4.0.0-patch8` 形式，与 tag 里 `-ohos-` 的位置解耦。
+
+### CI 产物
+
+CI（`.github/workflows/ohos-hap.yml`）在 tag 触发时执行 `pnpm ohos:release`，发布的是签名 `.app`：
+
+| 资产                                   | 内容                                                   |
+| -------------------------------------- | ------------------------------------------------------ |
+| `ZCode-<core>-patch<N>-ohos-arm64.app` | installer 模式签名 `.app`（版本段来自 `package.json`） |
+| `ZCode-latest-ohos-arm64.app`          | 版本无关别名，指向最新一次发版的 `.app`                |
+| `sha256.txt`                           | 上面两个 `.app` 的 sha256                              |
+
+签名材料由 GitHub Secrets 注入（p12 / cer / p7b、`material/{fd,ac,ce}`、DevEco 密文
+`storePassword` / `keyPassword`、`keyAlias`），缺任一项时 workflow 直接失败。
+发版后检查三项：run 成功；Release 资产齐全（上面三项）；
+`https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64.app`
+返回 200/206。
 
 ### 客户端当前版本
 

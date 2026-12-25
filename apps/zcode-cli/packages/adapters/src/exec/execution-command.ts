@@ -8,6 +8,7 @@ import {
   type BashShellProvider,
 } from "./bash-shell-provider.js";
 import { applyExecutionTextEnv } from "./outputEncoding.js";
+import { applyOhosFileAccessEnv } from "./ohos-file-access-env.js";
 import { resolveWindowsComSpec, windowsExecutableCandidates } from "./windows-executable.js";
 import type {
   ExecutionCommand,
@@ -47,6 +48,8 @@ export function buildExecutionEnv(
     // Bash/tool 子进程不能直接继承运行时的 NODE_ENV、http_proxy 或证书变量。
     // 网络变量会在 applyNetworkEgressEnv 中从 ZCode 内部封存恢复，避免 app/provider 运行时先被污染。
     sanitizeZCodeRuntimeEnvInPlace(env);
+    // OHOS：全盘授权位现场读桥文件（impl-04）。放在 overlay 之前：工具显式给的 env 优先。
+    applyOhosFileAccessEnv(env, { platform });
   }
 
   applyExecutionTextEnv(env, platform);

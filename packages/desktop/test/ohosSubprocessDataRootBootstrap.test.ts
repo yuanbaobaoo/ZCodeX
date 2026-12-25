@@ -1,5 +1,8 @@
 // spec：specs/ohos-port/impl/impl-03 §4、impl-04 —— 每个子进程入口自应用沙箱数据根补丁。
 // appspawn 拉起的子进程不继承 main 的 env，入口不自己打补丁就会用真实 home 兜底建出第二个数据根。
+//
+// 维度分工：本文件覆盖「入口」——哪些子进程入口自应用补丁；「落点」维度（哪些路径落在数据根下）
+// 由 packages/services/test/ohosSandboxDataRootInvariant.test.ts 全仓扫描覆盖。
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

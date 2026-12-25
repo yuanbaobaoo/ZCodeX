@@ -140,7 +140,7 @@
 
 | 能力                  | 是什么                                                                          | 为什么需要                                                  | 出处                             |
 | --------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------- | -------------------------------- |
-| HAP 构建与发布流水线  | push `v*` tag 自动构建未签名 HAP，发布 Release（带 latest 别名和 sha256）       | 上游发的是 mac/win/linux 包，鸿蒙产物只能自己出             | `.github/workflows/ohos-hap.yml` |
+| HAP 构建与发布流水线  | push `v*` tag 自动构建签名 `.app`，发布 Release（带 latest 别名和 sha256）      | 上游发的是 mac/win/linux 包，鸿蒙产物只能自己出             | `.github/workflows/ohos-hap.yml` |
 | 版本号与 HAP 版本规则 | `package.json` 单一来源，versionName / versionCode 的换算                       | 鸿蒙的 versionCode 必须单调递增，上游 semver 直接映射不够用 | impl-02                          |
 | 原生绑定构建链        | 交叉编译 sqlite、asset keyring、exec shim 等 `.node`/`.so`，拷进 HAP 的两个位置 | 上游没有这些原生模块，鸿蒙的 loader 布局又特殊              | impl-03、impl-04                 |
 | 终端 broker           | 用用户 CLT Node 起 broker 持有系统 zsh，Host 经 MessagePort 转发                | Host/nativespawn 域看不到 `/usr/bin`，又不能 forkpty        | impl-03 §9                       |

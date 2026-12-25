@@ -41,14 +41,14 @@ pnpm ohos:check              # 可选：同一套判断，缺任一输入时退�
 pnpm ohos:run                # 开发：bundle(dev) → sign(dev) → 装机启动（约 30s，独立包名 ZCodeX-dev）
 pnpm ohos:bundle             # 打包：未签名正式包（product=release，production 后端）
 pnpm ohos:sign               # 签名：默认签 dev 包；正式包用 --product release --signing release
-pnpm ohos:release            # 正式发布（固定 production）：默认 default 组，无材料跳过签名
+pnpm ohos:release            # 正式发布（固定 production）：默认 release 签名组，产出签名 .app
 ```
 
 版本只在仓库根 `package.json` 里维护：`version` 是 zcode core（随上游同步），`ohos.patch` 是 OHOS
 补丁序号。`pnpm ohos:bundle` 直接从这两个字段拼出 `4.0.0-ohos-patch8` / `ZCode-4.0.0-patch8-…`；
 `pnpm ohos:run` 用同一来源加 `-dev`，都不改 package.json。默认后端环境也不在构建脚本里——
 `ohos:bundle` 这行脚本自己带 `--env production`，要临时打测试后端就 `pnpm ohos:bundle -- --env test`。
-发版 = 改字段 → 提交 → 打 `v<versionName>` tag → push，CI 收到 tag 后执行 `pnpm ohos:release`（默认 `default` 组无材料时出未签名包）。细节见
+发版 = 改字段 → 提交 → 打 `v<versionName>` tag → push，CI 收到 tag 后执行 `pnpm ohos:release`（默认 `release` 签名组，产出签名 `.app`）。细节见
 [specs/ohos-port/impl/impl-01](specs/ohos-port/impl/impl-01-构建与打包.md)「版本来源与后端环境」。
 
 三类构建输入都不入库：`pnpm ohos:setup` 一次备齐 command-line-tools（写到 `packages/desktop/.cache/`，
@@ -60,7 +60,7 @@ pnpm ohos:release            # 正式发布（固定 production）：默认 defa
 
 | 交付面               | 状态        | 说明                                                                                     |
 | -------------------- | ----------- | ---------------------------------------------------------------------------------------- |
-| HarmonyOS 桌面 HAP   | 支持        | 本仓库构建、发布，在鸿蒙 PC 与模拟器上验收                                               |
+| HarmonyOS 桌面应用   | 支持        | 本仓库构建、发布 installer 模式签名 `.app`（内层 HAP 签名 + app 级签名）                 |
 | 内置 Agent CLI       | 随 HAP 分发 | `apps/zcode-cli` 构建成 `zcode.cjs`，由桌面 Host / Agent 调用；不安装独立的 `zcode` 命令 |
 | 独立 CLI / TUI / SEA | 非目标      | 不移植独立命令行运行时，不发 `zcode` 的 npm / SEA / Harmonybrew 包                       |
 | Web / Server         | 非目标      | 源码随上游保留，不作为鸿蒙上的独立部署面                                                 |
@@ -69,13 +69,14 @@ pnpm ohos:release            # 正式发布（固定 production）：默认 defa
 
 ## 下载
 
-| 内容                | 链接                                                                                                                                            |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| 最新未签名 HAP      | [ZCode-latest-ohos-arm64-unsigned.hap](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64-unsigned.hap) |
-| 历史版本 / 校验文件 | [Releases](https://github.com/yuanbaobaoo/ZCodeX/releases)（推 `v<versionName>` tag，CI 自动构建发布，附 sha256）                           |
+| 内容                | 链接                                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 最新签名 `.app`     | [ZCode-latest-ohos-arm64.app](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64.app)         |
+| 历史版本 / 校验文件 | [Releases](https://github.com/yuanbaobaoo/ZCodeX/releases)（推 `v<versionName>` tag，CI 自动构建发布，附 sha256）                 |
 
-装之前要先自己签名：Profile 必须带上面那 6 个受限权限的 ACL，否则装机报 9568289，见
-[自行签名安装](#自行签名安装权限提示)。
+Release 里是 installer 形态的签名 `.app`（`manifest.json` + `Contents/zcode/*.hap`），CI 用仓库的
+`release` 签名组做 HAP 级与 app 级签名。装机前确认签名 Profile 的 `allowed-acls` 覆盖应用申请的
+受限权限，缺哪条装机报 9568289，见[自行签名安装](#自行签名安装权限提示)。
 
 ## 环境准备
 
@@ -112,6 +113,7 @@ Electron 运行时从 [GitHub Release tools](https://github.com/yuanbaobaoo/ZCod
 pnpm ohos:bundle                                        # 未签名正式包 → packages/desktop/dist/
 pnpm ohos:bundle -- --product dev                       # 未签名 dev 包（留在 ohos/entry/build/dev/）
 pnpm ohos:sign -- --product release --signing release   # 用自备材料签正式包
+pnpm ohos:release                                       # 正式发布：签名 .app → packages/desktop/dist/
 ```
 
 - `ohos:bundle` 只出未签名包：hvigor 用 `-p properties.enableSignTask=false` 关掉签名。产物是
@@ -125,7 +127,10 @@ pnpm ohos:sign -- --product release --signing release   # 用自备材料签正�
   dev 是 `entry/build/dev/outputs/dev/zcode-dev-{signed|unsigned}.hap`。
 - 内部流程：desktop 生产构建（tsup / vite，node20 兼容）→ 组装 resfile（含 io_uring 补丁，纯 Node）
   → 清 hvigor 缓存 → `assembleHap`（关签名）→ 落到 dist。
-- 安装：`pnpm ohos:sign` 后 `hdc install -r <signed hap>`；或者推 `v<versionName>` tag 交给 CI 出未签名包发 Release
+- `ohos:release` 出 installer 模式签名 `.app`：`packages/desktop/dist/ZCode-<core>-patch<N>-ohos-arm64.app`，
+  内层 HAP 与 `.app` 各签一次（形态与工具参数见
+  [impl-01](specs/ohos-port/impl/impl-01-构建与打包.md)「设备类型与本地安装」）。
+- 安装：`pnpm ohos:sign` 后 `hdc install -r <signed hap>`；或者推 `v<versionName>` tag 交给 CI 出签名 `.app` 发 Release
   （CI 从 `package.json` 读版本）。
 
 ## 开发部署到鸿蒙 PC
@@ -166,17 +171,18 @@ pnpm ohos:run -- --hqf --device 127.0.0.1:5555   # 改了构建产物（out/）�
 
 ## 自行签名安装（权限提示）
 
-Release 里的 HAP 是未签名的，得自己签名才能装。包内申请了 6 个受限权限（`system_basic` / `manual_settings`），
+自行签名的材料要覆盖包内申请的 7 个受限权限（`system_basic` / `manual_settings`），
 **签名用的 Profile 必须在 `allowed-acls` 里逐条写上**，否则装机直接报 9568289。
 
 | 受限权限                                            | 用途                                 | 备注                                                       |
 | --------------------------------------------------- | ------------------------------------ | ---------------------------------------------------------- |
 | `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY` | 允许 V8 JIT / WASM                   | 运行刚需，缺了全程 jitless                                 |
 | `ohos.permission.CUSTOM_SANDBOX`                    | 动态沙箱，可 exec 用户目录里的工具链 | 运行刚需，缺了终端 / agent 无法执行用户装好的工具          |
-| `ohos.permission.ACCESS_USER_FULL_DISK`             | 全盘文件访问                         | 可选：对应系统设置里的「访问全盘文件」，应用内有引导页与主页提示；不开启也能用，只是读不到真实 home |
+| `ohos.permission.READ_WRITE_USER_FILE`              | 用户目录读写（home、Documents/Download） | system_grant：装机即授、无用户开关；真实 home 是否可读以实际读取为准 |
+| `ohos.permission.ACCESS_USER_FULL_DISK`             | 全盘文件访问                         | 可选增强：对应系统设置里的「访问全盘文件」，应用内有引导页与主页提示；不开启也能用，只是访问公共目录时仍会弹窗 |
 | `ohos.permission.CONTROL_DEVICE`                    | 电脑控制（输入注入）                 | 缺了电脑控制不可用                                         |
 | `ohos.permission.READ_PASTEBOARD`                   | 读取剪贴板                           |                                                            |
-| `ohos.permission.READ_WRITE_DESKTOP_DIRECTORY`      | Desktop 目录读写                     | 未授予时 Desktop 报 EPERM，只有全盘权限不够                |
+| `ohos.permission.READ_WRITE_DESKTOP_DIRECTORY`      | Desktop 目录读写                     | 未授予时 Desktop 报 EPERM，用户目录权限与全盘权限都不覆盖它 |
 
 前两项是应用能跑起来的底线，**不要为了绕过安装限制删掉它们**——删了也照样卡在其余受限权限上。
 
@@ -188,15 +194,16 @@ Release 里的 HAP 是未签名的，得自己签名才能装。包内申请了 
 | 签名组    | 谁生成                                                                                                                                                                              | 用途                                                                                                                                                                                     |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `dev`     | devecocli（`devecocli auth login` → `signature generate --product dev`）                                                                                                            | `ohos:run` 的 dev 包（包名 `io.github.yuanbaobaoo.zcodex.dev`、桌面名 `ZCodeX-dev`，见 [impl-08](specs/ohos-port/impl/impl-08-开发包与数据根.md)）；材料缺失/过期时 `ohos:sign` 自动生成 |
-| `release` | 使用者自备：AGC 申请调试证书与 Profile 时勾上下列受限权限（ACL），再按 [`build-profile.template.json5`](packages/desktop/ohos/build-profile.template.json5) 的注释填 `release` 条目 | `pnpm ohos:release -- --signing release` / 正式包签名                                                                                                                                    |
+| `release` | 使用者自备：app-dev 材料（p12 + cer + `developer_id` Profile），Profile 勾上下列受限权限（ACL）；按 [`build-profile.template.json5`](packages/desktop/ohos/build-profile.template.json5) 的注释填 `release` 条目 | `pnpm ohos:release`（默认组）/ 正式包签名 + app 级签名 |
 | 其它      | 使用者自备                                                                                                                                                                          | `pnpm ohos:sign -- --product <p> --signing <name>`                                                                                                                                       |
 
 - `storePassword` / `keyPassword` 必须是 DevEco/devecocli 生成的加密串（依赖 storeFile 同级的
   `material/` 目录），不能手写明文。
 - Profile 与包名强绑定：dev 用 `io.github.yuanbaobaoo.zcodex.dev`、正式用 `io.github.yuanbaobaoo.zcodex`，不一致会停在 SignHap（00303074）。
-- `ohos:release` 固定 production、只使用 `release` product（不产出 dev 包）。
-- CI 跑 `pnpm ohos:release`，默认签名组 `default`（没有材料时跳过签名、只发未签名包）；
-  配好 `signingConfigs.release` 后，把仓库 Variables 的 `OHOS_SIGNING_GROUP` 设为 `release`，CI 即产出签名包。
+- `ohos:release` 固定 production、只使用 `release` product（不产出 dev 包），默认签名组 `release`；
+  该组材料不可用时命令失败，不产出交付产物。
+- CI 跑 `pnpm ohos:release`，仓库 Variables 的 `OHOS_SIGNING_GROUP` 默认 `release`；签名材料由
+  GitHub Secrets 注入，缺任一项时 workflow 失败。
 
 ### 报错对照
 

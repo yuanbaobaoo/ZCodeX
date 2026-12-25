@@ -140,7 +140,7 @@ async function requestGithubResourceText(url: string): Promise<string> {
       session: directSession,
       headers: {
         // GitHub API 强制要求 User-Agent；vnd.github+json 固定返回稳定 JSON 结构。
-        "User-Agent": "zcode-ohos-updater",
+        "User-Agent": "ZCodeX-Updater",
         Accept: "application/vnd.github+json, application/atom+xml, text/html, */*",
       },
     });

@@ -29,11 +29,11 @@ import {
 
 // 沙箱 base：应用产物的落点。真实 home 只是只读输入源（读 ~/.ssh/config、~/.harmony）。
 function makeSandboxBase(): string {
-  return mkdtempSync(join(tmpdir(), "zcode-ohos-sandbox-"));
+  return mkdtempSync(join(tmpdir(), "zcodex-sandbox-"));
 }
 
 function makeFakeHome(): string {
-  const home = mkdtempSync(join(tmpdir(), "zcode-ohos-env-"));
+  const home = mkdtempSync(join(tmpdir(), "zcodex-env-"));
   mkdirSync(join(home, ".ssh"), { recursive: true });
   writeFileSync(join(home, ".ssh", "config"), "Host hsl\n  HostName 172.16.105.2\n");
   return home;
@@ -99,7 +99,7 @@ test("ensureOhosHdcDirectLauncher: 幂等，重复调用不报错且路径不变
 
 test("ensureOhosSshWrappers: 无 ~/.ssh/config 不生成", () => {
   const base = makeSandboxBase();
-  const home = mkdtempSync(join(tmpdir(), "zcode-ohos-env-"));
+  const home = mkdtempSync(join(tmpdir(), "zcodex-env-"));
   try {
     assert.equal(ensureOhosSshWrappers(base, home), undefined);
     assert.equal(ensureOhosSshWrappers(base, undefined), undefined);
@@ -279,7 +279,7 @@ test("快照合并：PATH 整体替换、用户键覆盖、SKIP_KEYS 不动", ()
 
 test("无快照：不重放 rc，PATH 保持引导值；有快照才整体替换", () => {
   const base = makeSandboxBase();
-  const home = mkdtempSync(join(tmpdir(), "zcode-ohos-env-"));
+  const home = mkdtempSync(join(tmpdir(), "zcodex-env-"));
   const saved = {
     PATH: process.env.PATH,
     ZCODE_OHOS_REAL_HOME: process.env.ZCODE_OHOS_REAL_HOME,
@@ -314,6 +314,31 @@ test("无快照：不重放 rc，PATH 保持引导值；有快照才整体替换
     }
     rmSync(base, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("回灌：快照落到 process.env 后，终端 broker 需要的 CLT 变量在 env 里", () => {
+  const base = makeSandboxBase();
+  const saved = {
+    DEVECO_CLI_CLT_PATH: process.env.DEVECO_CLI_CLT_PATH,
+    PATH: process.env.PATH,
+  };
+  try {
+    writeSnapshot(base, {
+      PATH: "/snapshot/bin:/usr/bin",
+      DEVECO_CLI_CLT_PATH: "/opt/command-line-tools",
+    });
+
+    applyOhosUserShellEnvToProcessEnv(() => {}, base);
+
+    assert.equal(process.env.DEVECO_CLI_CLT_PATH, "/opt/command-line-tools");
+    assert.ok(process.env.PATH?.endsWith("/snapshot/bin:/usr/bin"), "快照 PATH 整体替换");
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(base, { recursive: true, force: true });
   }
 });
 

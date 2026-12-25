@@ -87,6 +87,9 @@ export default class EntryAbility extends WebAbility {
     super.onCreate(want, launchParam);
     this.startWindowThemeWatcher();
     applyWindowThemeFromBridge(this.context);
+    // 全盘授权状态（impl-04）：onCreate 就落桥文件——main 的启动引导读它来决定 env，
+    // 落盘晚于那次读会把状态冻结成整场未授权。
+    this.refreshFullDiskGrantState();
     // CUA 独立 Helper（spec 06）：桥/指针归 :cua 进程，主进程只负责启动、唤醒并透传自检参数。
     const selfTest: string | undefined = readSelfTestKind(want);
     this.startCuaHelper(selfTest);
@@ -196,9 +199,10 @@ export default class EntryAbility extends WebAbility {
 
   onWindowStageCreate(windowStage: window.WindowStage) {
     super.onWindowStageCreate(windowStage);
+    // 全盘授权状态（impl-04）：窗口创建阶段再落一次桥文件，确保 main 读到的不是上一份。
+    this.refreshFullDiskGrantState();
     windowStage.getMainWindow().then(async (): Promise<void> => {
       // v40 启动期 resizeAsync 会让 XComponent 黑屏，先停用；碰一碰注册需在主页加载后。
-      this.refreshFullDiskGrantState();
       // 状态栏托盘由 Electron Tray 统一提供（impl-03 §22）。ArkTS 侧再 addToStatusBar 会
       // 覆盖端口的 tray item：图标还在，但 Tray 的 click/context menu 永远收不到（真机实证）。
       // 关闭驻留、托盘菜单、点击恢复都走 main 的 createDesktopTray。

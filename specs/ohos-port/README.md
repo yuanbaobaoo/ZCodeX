@@ -85,9 +85,10 @@ specs/ohos-port/
 
 ### `summary/` — 跨模块总结
 
-| 文档                                                                        | 内容                                                            | 状态 |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------- | ---- |
-| [summary-01 上游能力与鸿蒙新增](./summary/summary-01-上游能力与鸿蒙新增.md) | 上游能力在鸿蒙的可用性（A/B/C）与为鸿蒙新增的能力，两者互为对照 | 清单 |
+| 文档                                                                        | 内容                                                              | 状态      |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------- | --------- |
+| [summary-01 上游能力与鸿蒙新增](./summary/summary-01-上游能力与鸿蒙新增.md) | 上游能力在鸿蒙的可用性（A/B/C）与为鸿蒙新增的能力，两者互为对照   | 清单      |
+| [summary-02 当前状态与交接](./summary/summary-02-当前状态与交接.md)         | 已实现机制、关键平台事实、已验证/未验证、已知问题与待办、接手纪律 | 清单/基线 |
 
 ### `impl/` — 已实现（按功能模块）
 
@@ -125,7 +126,7 @@ specs/ohos-port/
 | 要改构建 / 装机         | [impl-01](./impl/impl-01-构建与打包.md) → [impl-08](./impl/impl-08-开发包与数据根.md)                                                                                    |
 | 要改平台适配代码        | [impl-11](./impl/impl-11-平台适配治理与不变量.md)（先看边界）→ [impl-04](./impl/impl-04-权限文件与凭据.md) → [impl-03](./impl/impl-03-运行时与终端.md)                   |
 | 排查「Agent 说做不了」  | [impl-06](./impl/impl-06-本机电脑控制.md) §12 → [impl-07](./impl/impl-07-设备通道与调试.md)                                                                              |
-| 要接着做没做完的事      | [plan-01](./plan/plan-01-待实施与路线图.md) → 按条目跳到对应模块文档                                                                                                     |
+| 要接着做没做完的事      | [summary-02](./summary/summary-02-当前状态与交接.md)（当前状态与已知问题）→ [plan-01](./plan/plan-01-待实施与路线图.md) → 按条目跳到对应模块文档                         |
 | 同步上游 / 查功能可用性 | [summary-01](./summary/summary-01-上游能力与鸿蒙新增.md)（A/B/C 清单与鸿蒙新增能力）                                                                                     |
 | 想恢复某个推迟的方案    | [defer-01](./defer/defer-01-虚拟屏与虚拟桌面.md) / [defer-02](./defer/defer-02-预装工具与文档环境.md) 的重启条件                                                         |
 
@@ -149,7 +150,7 @@ pnpm ohos:bundle           # 打包（未签名正式包，product=release）
 pnpm ohos:sign             # 签名（默认 dev 包；正式包 --product release --signing release）
 pnpm ohos:run              # bundle(dev) → sign(dev) → 部署（全量 ~30s；--hqf 增量 ~8s）
 pnpm ohos:run -- --build   # 全量重建（desktop + agent bundle）后部署
-pnpm ohos:release          # 正式发布入口（默认 default 组；无材料则跳过签名）
+pnpm ohos:release          # 正式发布入口（默认 release 签名组；无材料则失败退出，产出签名 .app）
 pnpm typecheck && pnpm lint && pnpm architecture:check -- --changed
 ```
 

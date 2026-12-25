@@ -4,7 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { devSigningProblem, readDebugProfile, readSigningMaterialState } from "./ohos-signing.ts";
+import {
+  devSigningProblem,
+  readDebugProfile,
+  readSigningMaterialState,
+  resolveOhosSigningConfigDir,
+  resolveOhosSigningHome,
+  selectReusableDebugProfile,
+} from "./ohos-signing.ts";
 import { withAppBundleName } from "./ohos-version.ts";
 
 const fixtures = [];
@@ -60,14 +67,14 @@ describe("dev 签名可用性", () => {
       /dev 签名材料/u,
     );
 
-    // 正式 product 的材料不参与 dev 判定。
+    // product 泛化扫描：default_* 的 profile 也参与判定，包名不符时报「没有绑定」。
     await writeProfile(root, "default_ohos_x=.p7b", {
       "bundle-info": { "bundle-name": RELEASE },
       validity: { "not-after": 2_000_000_000 },
       "debug-info": { "device-ids": [] },
     });
     expect(await devSigningProblem({ materialsDir: root, bundleName: DEV, udids: [] })).toMatch(
-      /dev 签名材料/u,
+      /没有绑定/u,
     );
 
     await writeProfile(root, "dev_ohos_x=.p7b", {
@@ -107,6 +114,85 @@ describe("dev 签名可用性", () => {
     });
     expect(
       await devSigningProblem({ materialsDir: root, bundleName: DEV, udids: [udid.toLowerCase()] }),
+    ).toBeNull();
+  });
+});
+
+describe("材料目录跟随 devecocli 的 HOME", () => {
+  it("优先用 devecocli 的有效 HOME，其次进程 HOME", () => {
+    expect(
+      resolveOhosSigningHome({ ZCODE_OHOS_DEVECOCLI_HOME: "/real/home", HOME: "/sandbox" }),
+    ).toBe("/real/home");
+    expect(resolveOhosSigningHome({ HOME: "/sandbox" })).toBe("/sandbox");
+    expect(resolveOhosSigningConfigDir({ ZCODE_OHOS_DEVECOCLI_HOME: "/real/home" })).toBe(
+      join("/real/home", ".ohos", "config"),
+    );
+  });
+});
+
+describe("材料按 product 泛化扫描", () => {
+  const udid = "A".repeat(64);
+
+  async function writeProfile(dir, name, payload) {
+    await writeFile(join(dir, name), Buffer.from(`x${JSON.stringify(payload)}`, "latin1"));
+  }
+
+  it("devecocli 默认 product 是 default，default_* 的 profile 同样命中", async () => {
+    const root = await makeRoot();
+    await writeProfile(root, "default_ohos-demo_x=.p7b", {
+      "bundle-info": { "bundle-name": DEV },
+      validity: { "not-after": 2_000_000_000 },
+      "debug-info": { "device-ids": [udid] },
+    });
+    expect(await devSigningProblem({ materialsDir: root, bundleName: DEV, udids: [udid] })).toBeNull();
+  });
+
+  it("过期的 profile 不命中", async () => {
+    const root = await makeRoot();
+    await writeProfile(root, "default_ohos-demo_x=.p7b", {
+      "bundle-info": { "bundle-name": DEV },
+      validity: { "not-after": 1 },
+      "debug-info": { "device-ids": [udid] },
+    });
+    expect(await devSigningProblem({ materialsDir: root, bundleName: DEV, udids: [udid] })).toMatch(
+      /过期/u,
+    );
+  });
+
+  it("未覆盖设备的 profile 不命中", async () => {
+    const root = await makeRoot();
+    await writeProfile(root, "default_ohos-demo_x=.p7b", {
+      "bundle-info": { "bundle-name": DEV },
+      validity: { "not-after": 2_000_000_000 },
+      "debug-info": { "device-ids": [udid] },
+    });
+    expect(
+      await devSigningProblem({ materialsDir: root, bundleName: DEV, udids: ["B".repeat(64)] }),
+    ).toMatch(/未覆盖设备/u);
+  });
+
+  it("复用判据是 (bundleName, UDID 集合, notAfter)", () => {
+    const candidates = [
+      {
+        name: "default_ohos-demo_x=.p7b",
+        info: { bundleName: DEV, notAfter: 2_000_000_000, deviceIds: [udid] },
+      },
+    ];
+    expect(
+      selectReusableDebugProfile(candidates, { bundleName: DEV, udids: [udid.toLowerCase()] }),
+    ).not.toBeNull();
+    expect(
+      selectReusableDebugProfile(candidates, { bundleName: RELEASE, udids: [udid] }),
+    ).toBeNull();
+    expect(
+      selectReusableDebugProfile(candidates, {
+        bundleName: DEV,
+        udids: [udid],
+        now: 3_000_000_000_000,
+      }),
+    ).toBeNull();
+    expect(
+      selectReusableDebugProfile(candidates, { bundleName: DEV, udids: ["B".repeat(64)] }),
     ).toBeNull();
   });
 });

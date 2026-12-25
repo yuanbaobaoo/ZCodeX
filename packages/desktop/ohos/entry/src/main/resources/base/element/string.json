@@ -61,6 +61,10 @@
       "value": "Access desktop directory"
     },
     {
+      "name": "read_write_user_file",
+      "value": "Access and modify files in your user directory (home, Documents and Download)"
+    },
+    {
       "name": "access_user_full_disk",
       "value": "Access files outside your home directory that you have not selected yet"
     },

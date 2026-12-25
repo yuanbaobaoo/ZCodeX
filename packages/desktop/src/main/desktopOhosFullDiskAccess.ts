@@ -1,21 +1,33 @@
 /*
- * OHOS「访问全盘文件」授权状态桥（main 侧，读者）：EntryAbility 在窗口创建与
- * onForeground 时把 checkAccessToken 结果写入 haps 沙箱桥文件（impl-04），
- * 这里读取并经目录 watch 推送变更给 renderer。路径与桥原语见 ohos/paths.ts、ohos/fileBridge.ts。
+ * OHOS 文件访问状态桥（main 侧，读者）：EntryAbility 在窗口创建与 onForeground 时把
+ * checkAccessToken(ACCESS_USER_FULL_DISK) 结果写入 haps 沙箱桥文件（impl-04），这里读取
+ * 并经目录 watch 推送变更给 renderer。路径与桥原语见 ohos/paths.ts、ohos/fileBridge.ts。
  *
- * 授权状态只投影「当前是否已授权」，不带任何需要重启或迁移的语义：数据根恒落应用沙箱，
+ * 状态有两个互不等价的授权位：全盘增强（ACCESS_USER_FULL_DISK，manual_settings）与用户
+ * 目录实际可读（READ_WRITE_USER_FILE 是 system_grant，判据是真实 home 能不能读）。
+ * 状态只投影「当前是什么」，不带任何需要重启或迁移的语义：数据根恒落应用沙箱，
  * 授权变化不影响主流程（impl-03 §4、impl-04）。
  */
 
 import { isOhosRuntime, type OhosFullDiskAccessStatus } from "@zcode/shared";
+import { isOhosUserFileAccessEnabled } from "@zcode/services/ohos";
 import { readJsonSync, watchJsonValue, writeTextAtomic } from "./ohos/fileBridge.js";
 import { OHOS_BRIDGE_PATHS } from "./ohos/paths.js";
 
-const UNSUPPORTED_STATUS: OhosFullDiskAccessStatus = { supported: false, granted: false };
+const UNSUPPORTED_STATUS: OhosFullDiskAccessStatus = {
+  supported: false,
+  granted: false,
+  realHomeReadable: false,
+};
 
-/** 组装推给 renderer 的状态：只含授权位。 */
-export function buildOhosFullDiskAccessStatus(granted: boolean): OhosFullDiskAccessStatus {
-  return { supported: true, granted };
+/**
+ * 组装推给 renderer 的状态：全盘增强授权位 + 用户目录实际可读位，两者互不等价。
+ */
+export function buildOhosFullDiskAccessStatus(
+  granted: boolean,
+  realHomeReadable: boolean,
+): OhosFullDiskAccessStatus {
+  return { supported: true, granted, realHomeReadable };
 }
 
 // 解析桥文件内容；缺字段/坏 JSON 返回 undefined（调用方按未授权处理）。
@@ -36,15 +48,39 @@ export async function readOhosFullDiskAccessStatus(): Promise<OhosFullDiskAccess
     return UNSUPPORTED_STATUS;
   }
   const granted = readOhosFullDiskAccessGrantedSync();
-  return buildOhosFullDiskAccessStatus(granted);
+  return buildOhosFullDiskAccessStatus(granted, readOhosUserFileAccessEnabledSync());
+}
+
+/**
+ * 用户目录读写的实际状态：真实 home 实际可读即生效（判据见 services 的
+ * isOhosRealHomeReadable）。它与全盘权限的授权位互不等价（impl-04）。
+ */
+export function readOhosUserFileAccessEnabledSync(): boolean {
+  if (!isOhosRuntime()) return false;
+  return isOhosUserFileAccessEnabled();
+}
+
+/**
+ * 读取当前授权位；桥文件未写或损坏时返回 undefined（状态未知）。
+ *
+ * 「还没写」与「未授权」不等价：调用方据此决定是否把 env 写成确定性的 "0"——
+ * 桥文件缺失时宁可留空，由桥文件出现后的 watch 回调补写（impl-04）。
+ */
+export function readOhosFullDiskAccessStateSync(): boolean | undefined {
+  if (!isOhosRuntime()) return undefined;
+  return readOhosFullDiskAccessStateFileSync(OHOS_BRIDGE_PATHS.fullDiskAccessState);
+}
+
+/** 同上，但路径可注入（测试用临时目录）。 */
+export function readOhosFullDiskAccessStateFileSync(statePath: string): boolean | undefined {
+  const parsed = readJsonSync<{ granted?: unknown }>(statePath);
+  return typeof parsed?.granted === "boolean" ? parsed.granted : undefined;
 }
 
 // 同步快照：早期引导（bootstrapOhosRuntimeEnv）注入 ZCODE_OHOS_FULL_DISK_ACCESS 用，
-// 那里是同步上下文且早于首窗——桥文件尚未由 ArkTS 写入时按未授权报，watch 回调随后纠正。
+// 那里是同步上下文且早于首窗。桥文件尚未由 ArkTS 写入时按未授权读，watch 回调随后纠正。
 export function readOhosFullDiskAccessGrantedSync(): boolean {
-  if (!isOhosRuntime()) return false;
-  const parsed = readJsonSync<{ granted?: unknown }>(OHOS_BRIDGE_PATHS.fullDiskAccessState);
-  return typeof parsed?.granted === "boolean" ? parsed.granted : false;
+  return readOhosFullDiskAccessStateSync() ?? false;
 }
 
 /**

@@ -1,9 +1,9 @@
-# HarmonyOS HAP 自动构建与发版
+# HarmonyOS 签名 `.app` 自动构建与发版
 #
-# 两条触发路径：workflow_dispatch（手动，产物进 Artifact 验证流程）；push tag v*（构建 + 未签名 HAP 发该 tag Release）。
-# 工具链与依赖细节（CLT 分卷/sha256、libelectron 自动获取、空签名行为）见 specs/ohos-port/impl/impl-01。
+# 两条触发路径：workflow_dispatch（手动，产物进 Artifact 验证流程）；push tag v*（构建 + 发该 tag 的签名 .app Release）。
+# 工具链与依赖细节（CLT 分卷/sha256、libelectron 自动获取、签名材料注入）见 specs/ohos-port/impl/impl-01。
 
-name: OHOS HAP
+name: OHOS App
 
 on:
   push:
@@ -20,13 +20,12 @@ env:
 
 jobs:
   build:
-    name: Build HAP (unsigned by default)
+    name: Build signed OHOS .app
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      # 签名组：默认 default（没有材料时跳过签名，只出未签名包）；配好 release 组后
-      # 在仓库 Variables 里把 OHOS_SIGNING_GROUP 改成 release，CI 即产出签名包。
-      OHOS_SIGNING_GROUP: ${{ vars.OHOS_SIGNING_GROUP || 'default' }}
+      # 签名组：默认 release（app-dev / Developer ID 材料）；材料由下面的 Inject signing materials 步骤注入。
+      OHOS_SIGNING_GROUP: ${{ vars.OHOS_SIGNING_GROUP || 'release' }}
     steps:
       - name: Free disk space & install system deps
         run: |
@@ -51,6 +50,8 @@ jobs:
           cache: pnpm
 
       # command-line-tools 自带 jbr；此步为保险（hvigor 找不到自带 jre 时兜底）。
+      # SDK 的 app_packing_tool / hap-sign-tool 是 Java 8 字节码（多版本条目最高 Java 21），
+      # temurin 17 满足要求；app 打包与 app 级签名都用这个 java。
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -85,7 +86,7 @@ jobs:
         run: |
           set -e
           # 依赖安装会拉取 ~59 个 workspace 的全部可选平台产物，偶发受 runner 网络/缓存影响；
-          # 失败重试三次，并把磁盘与 pnpm 版本打进日志，便于失败时定位（改前无日志可查）。
+          # 失败重试三次，并把磁盘与 pnpm 版本打进日志，便于失败时定位。
           pnpm --version
           df -h / | tail -1
           for attempt in 1 2 3; do
@@ -101,7 +102,7 @@ jobs:
           exit 1
 
       # 构建输入（Electron 运行时 368MB + Node 头文件 + sqlite 融合源）由同一条命令取齐；
-      # CLT 已由上一步装好并写入 GITHUB_ENV，这里只做发现。构建脚本不再自行下载。
+      # CLT 已由上一步装好并写入 GITHUB_ENV，这里只做发现；CLT 下载由本 workflow 的安装步骤负责。
       - name: Prepare OHOS build inputs
         run: pnpm ohos:setup
 
@@ -115,56 +116,137 @@ jobs:
           "$GITHUB_WORKSPACE/packages/desktop/native/ohos-zcode-sqlite/build.sh" /tmp/sqlite-src/sqlite-amalgamation-3530400
           ls -la "$GITHUB_WORKSPACE/packages/desktop/native/ohos-zcode-sqlite/zcode_sqlite.node"
 
-      - name: Build & sign OHOS HAP
+      # 签名材料来自仓库 Secrets：p12 / cer / p7b、DevEco 的 material/{fd,ac,ce}（解密密码的密钥材料）、
+      # DevEco 密文 storePassword / keyPassword 与 keyAlias。缺任一项时直接失败，不产出未签名的包。
+      # material/ 必须与 storeFile 同目录：DecipherUtil.decryptPwd(dirname(storeFile), …) 在那里找。
+      - name: Inject signing materials
+        env:
+          OHOS_SIGNING_P12_BASE64: ${{ secrets.OHOS_SIGNING_P12_BASE64 }}
+          OHOS_SIGNING_CERT_BASE64: ${{ secrets.OHOS_SIGNING_CERT_BASE64 }}
+          OHOS_SIGNING_PROFILE_BASE64: ${{ secrets.OHOS_SIGNING_PROFILE_BASE64 }}
+          OHOS_SIGNING_MATERIAL_FD_BASE64: ${{ secrets.OHOS_SIGNING_MATERIAL_FD_BASE64 }}
+          OHOS_SIGNING_MATERIAL_AC_BASE64: ${{ secrets.OHOS_SIGNING_MATERIAL_AC_BASE64 }}
+          OHOS_SIGNING_MATERIAL_CE_BASE64: ${{ secrets.OHOS_SIGNING_MATERIAL_CE_BASE64 }}
+          OHOS_SIGNING_STORE_PASSWORD: ${{ secrets.OHOS_SIGNING_STORE_PASSWORD }}
+          OHOS_SIGNING_KEY_PASSWORD: ${{ secrets.OHOS_SIGNING_KEY_PASSWORD }}
+          OHOS_SIGNING_KEY_ALIAS: ${{ secrets.OHOS_SIGNING_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          MAT="$RUNNER_TEMP/ohos-signing"
+          missing=()
+          require() { if [ -z "${!1:-}" ]; then missing+=("$1"); fi; }
+          require OHOS_SIGNING_P12_BASE64
+          require OHOS_SIGNING_CERT_BASE64
+          require OHOS_SIGNING_PROFILE_BASE64
+          require OHOS_SIGNING_MATERIAL_FD_BASE64
+          require OHOS_SIGNING_MATERIAL_AC_BASE64
+          require OHOS_SIGNING_MATERIAL_CE_BASE64
+          require OHOS_SIGNING_STORE_PASSWORD
+          require OHOS_SIGNING_KEY_PASSWORD
+          require OHOS_SIGNING_KEY_ALIAS
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::缺少签名材料 secrets：${missing[*]}"
+            exit 1
+          fi
+          mkdir -p "$MAT/material"
+          printf '%s' "$OHOS_SIGNING_P12_BASE64" | base64 -d > "$MAT/app-dev.p12"
+          printf '%s' "$OHOS_SIGNING_CERT_BASE64" | base64 -d > "$MAT/app-dev.cer"
+          printf '%s' "$OHOS_SIGNING_PROFILE_BASE64" | base64 -d > "$MAT/app-dev.p7b"
+          # fd 是 3 个子目录、ac 与 ce 各 1 个文件；打成 tar.gz 才能保留目录层级。
+          printf '%s' "$OHOS_SIGNING_MATERIAL_FD_BASE64" | base64 -d | tar -xz -C "$MAT/material"
+          printf '%s' "$OHOS_SIGNING_MATERIAL_AC_BASE64" | base64 -d | tar -xz -C "$MAT/material"
+          printf '%s' "$OHOS_SIGNING_MATERIAL_CE_BASE64" | base64 -d | tar -xz -C "$MAT/material"
+          ls -la "$MAT" "$MAT/material"
+          cp packages/desktop/ohos/build-profile.template.json5 packages/desktop/ohos/build-profile.json5
+          OHOS_SIGNING_MATERIAL_DIR="$MAT" node --input-type=module -e '
+            import { readFileSync, writeFileSync } from "node:fs";
+            import { setSigningConfig } from "./packages/desktop/scripts/ohos-build-profile.ts";
+            const dir = process.env.OHOS_SIGNING_MATERIAL_DIR;
+            const block = [
+              "{",
+              "  name: \"release\",",
+              "  type: \"HarmonyOS\",",
+              "  material: {",
+              "    certpath: \"" + dir + "/app-dev.cer\",",
+              "    keyAlias: \"" + process.env.OHOS_SIGNING_KEY_ALIAS + "\",",
+              "    keyPassword: \"" + process.env.OHOS_SIGNING_KEY_PASSWORD + "\",",
+              "    profile: \"" + dir + "/app-dev.p7b\",",
+              "    signAlg: \"SHA256withECDSA\",",
+              "    storeFile: \"" + dir + "/app-dev.p12\",",
+              "    storePassword: \"" + process.env.OHOS_SIGNING_STORE_PASSWORD + "\",",
+              "  },",
+              "}",
+            ].join("\n");
+            const profilePath = "packages/desktop/ohos/build-profile.json5";
+            const text = readFileSync(profilePath, "utf-8");
+            writeFileSync(profilePath, setSigningConfig(text, "release", block).text, "utf-8");
+          '
+          grep -n 'name: "release"' packages/desktop/ohos/build-profile.json5
+
+      # 产物是 installer 模式的签名 .app（manifest.json + Contents/zcode/*.hap）。
+      - name: Build signed OHOS .app
         run: pnpm ohos:release -- --signing "$OHOS_SIGNING_GROUP"
         env:
           # 版本来自 package.json；ZCODE_ENV 默认 production（release 自带），这里只留自动更新开关。
           ZCODE_AUTO_UPDATE: "1"
 
+      # 随包原生 ELF 的自签断言：HAP 内 resources/resfile/resources/tools/** 的每个 ELF 要么
+      # 带 .codesign 且 display-sign 通过（可在 OHOS 执行），要么是 OHOS 上无解释器的
+      # glibc 动态 ELF（打包期按同一判定跳过，不带 .codesign）。
+      - name: Assert bundled native tools are self-signed
+        run: |
+          set -euo pipefail
+          HAP=""
+          for candidate in packages/desktop/ohos/entry/build/release/outputs/release/*-signed.hap; do
+            [ -f "$candidate" ] || continue
+            HAP="$candidate"
+            break
+          done
+          if [ -z "$HAP" ]; then
+            echo "::error::未找到签名 HAP，无法断言随包原生 ELF 的自签状态"
+            exit 1
+          fi
+          echo "断言目标：$HAP"
+          node packages/desktop/scripts/ohos-binary-sign.ts verify "$HAP"
+
       - name: Generate checksums
         run: |
+          set -e
           cd packages/desktop/dist
           ls -la
           ARTIFACT="$(cat artifact-name.txt)"
+          case "$ARTIFACT" in
+            *.app) ;;
+            *) echo "::error::artifact-name.txt 不是 .app 产物：$ARTIFACT"; exit 1 ;;
+          esac
           if [ ! -f "$ARTIFACT" ]; then
             echo "::error::dist 未找到产物 $ARTIFACT，实际内容: $(ls . | tr '\n' ' ' | cut -c1-200)"
             exit 1
           fi
           sha256sum "$ARTIFACT" > sha256.txt
-          # 未签名包始终存在；签名组可用时再补一份签名包的校验和。
-          for f in ZCode-*-ohos-arm64-unsigned.hap ZCode-*-ohos-arm64.hap; do
-            [ -f "$f" ] || continue
-            [ "$f" = "$ARTIFACT" ] && continue
-            sha256sum "$f" >> sha256.txt
-          done
           cat sha256.txt
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ohos-hap-unsigned
+          name: ohos-app-signed
           path: |
-            packages/desktop/dist/ZCode-*-ohos-arm64-unsigned.hap
-            packages/desktop/dist/ZCode-*-ohos-arm64.hap
+            packages/desktop/dist/ZCode-*-ohos-arm64.app
             packages/desktop/dist/sha256.txt
           retention-days: 14
 
       # 版本无关的 latest 别名资产：让 README 的
-      # releases/latest/download/ZCode-latest-ohos-arm64-unsigned.hap 直链始终可下载。
+      # releases/latest/download/ZCode-latest-ohos-arm64.app 直链始终可下载。
       - name: Prepare latest alias artifact
         if: startsWith(github.ref, 'refs/tags/')
         run: |
+          set -e
           cd packages/desktop/dist
-          # 未签名包始终存在，保持 README 的 latest 直链可用；签名组可用时再补签名别名。
-          cp ZCode-*-ohos-arm64-unsigned.hap ZCode-latest-ohos-arm64-unsigned.hap
-          sha256sum ZCode-latest-ohos-arm64-unsigned.hap >> sha256.txt
-          for f in ZCode-*-ohos-arm64.hap; do
-            [ -f "$f" ] || continue
-            cp "$f" ZCode-latest-ohos-arm64.hap
-            sha256sum ZCode-latest-ohos-arm64.hap >> sha256.txt
-          done
+          ARTIFACT="$(cat artifact-name.txt)"
+          cp "$ARTIFACT" ZCode-latest-ohos-arm64.app
+          sha256sum ZCode-latest-ohos-arm64.app >> sha256.txt
 
-      # 同名 tag 重发（一次性迁移）时先删掉旧 Release，避免旧资产/旧说明残留。
+      # 同名 tag 重发时先删掉旧 Release，避免旧资产/旧说明残留。
       - name: Drop existing release for tag (re-release)
         if: startsWith(github.ref, 'refs/tags/')
         env:
@@ -192,7 +274,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            packages/desktop/dist/ZCode-*-ohos-arm64*.hap
+            packages/desktop/dist/ZCode-*-ohos-arm64.app
             packages/desktop/dist/sha256.txt
           body_path: release-body.md
           generate_release_notes: false

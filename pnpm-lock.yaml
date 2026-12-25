@@ -1128,8 +1128,8 @@ importers:
         specifier: 6.8.10
         version: 6.8.10
       hdc-direct:
-        specifier: https://github.com/yuanbaobaoo/hdc-direct/releases/download/v0.3.1/hdc-direct-0.3.1.tgz
-        version: https://github.com/yuanbaobaoo/hdc-direct/releases/download/v0.3.1/hdc-direct-0.3.1.tgz
+        specifier: https://github.com/yuanbaobaoo/hdc-direct/releases/download/v0.3.2/hdc-direct-0.3.2.tgz
+        version: https://github.com/yuanbaobaoo/hdc-direct/releases/download/v0.3.2/hdc-direct-0.3.2.tgz
       module-details-from-path:
         specifier: ^1.0.4
         version: 1.0.4
@@ -9346,9 +9346,9 @@ packages:
   hastscript@9.0.1:
     resolution: {integrity: sha512-g7df9rMFX/SPi34tyGCyUBREQoKkapwdY/T04Qn9TDWfHhAYt4/I0gMVirzK5wEzeUqIjEB+LXC/ypb7Aqno5w==}
 
-  hdc-direct@https://github.com/yuanbaobaoo/hdc-direct/releases/download/v0.3.1/hdc-direct-0.3.1.tgz:
-    resolution: {integrity: sha512-nfl8VyVUuZHhlVyMfsxRbHzbPBSilZJr4ceyxezJzAFx75qL5GVw+o/TDBimO58S+2ttZm609W44igHZPzyeLA==, tarball: https://github.com/yuanbaobaoo/hdc-direct/releases/download/v0.3.1/hdc-direct-0.3.1.tgz}
-    version: 0.3.1
+  hdc-direct@https://github.com/yuanbaobaoo/hdc-direct/releases/download/v0.3.2/hdc-direct-0.3.2.tgz:
+    resolution: {integrity: sha512-jVzIHSLycf6m1ouxSBBtcB0MtnNDoB0A9ENcS2LbiFO1gXHNtjODYIoT2Pm3i1S3mpyBkO4+Kd3jhrP+UcknUw==, tarball: https://github.com/yuanbaobaoo/hdc-direct/releases/download/v0.3.2/hdc-direct-0.3.2.tgz}
+    version: 0.3.2
     engines: {node: '>=18'}
     hasBin: true
 
@@ -21257,7 +21257,7 @@ snapshots:
       property-information: 7.1.0
       space-separated-tokens: 2.0.2
 
-  hdc-direct@https://github.com/yuanbaobaoo/hdc-direct/releases/download/v0.3.1/hdc-direct-0.3.1.tgz: {}
+  hdc-direct@https://github.com/yuanbaobaoo/hdc-direct/releases/download/v0.3.2/hdc-direct-0.3.2.tgz: {}
 
   he@1.2.0: {}
 

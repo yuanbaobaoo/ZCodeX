@@ -22,17 +22,44 @@ Read or operate the UI of native apps on the user's computer.
 On HarmonyOS the Computer Use runtime ships inside the app:
 
 - Use **agent.computerUse** only. Never use **hdc**, **adb**, shell commands, or
-  another UI-automation technology to launch or observe apps.
+  another UI-automation technology to launch or observe apps. The one controlled
+  exception is listed below — nothing else bends this rule.
 - The bootstrap below reads **ZCODE_CUA_PLUGIN_ROOT**; if it is missing, report
   **HELPER_UNAVAILABLE** instead of searching the filesystem or calling **hdc**.
 - The target is always the current screen (display 0). There is no virtual screen,
   no isolated preview and no floating preview window on this platform: never promise
   one, and never look for **virtual_screen_start** — the tool does not exist here.
-- There is no accessibility tree on this platform: observe with screenshots and
+- There is no accessibility tree for third-party apps on this platform: the public
+  SDK exposes no AX tree for apps you did not build. Observe with screenshots and
   act on screenshot coordinates (visual mode).
 - Input injection drives the normal system pointer. This platform does not draw a
   custom agent cursor overlay, and screenshots do not include a synthetic pointer
   marker; verify actions from the resulting app state or screenshot.
+- **Text input depends on the target.** In a **native ArkTS input field**
+  (`TextInput`), `typeText` and `paste` are accepted but the IME layer swallows
+  them and the field stays empty. Use the raw key-event channel instead:
+  `pressKey` with the key codes of the characters, or the low-level
+  `computer.type({ text, strategy: "event" })`, which injects one character per
+  key event. In a **Chromium browser** the same `typeText` call lands normally, so
+  this is a native-app limit, not a platform-wide one — pick the channel by the
+  target you are driving, and re-observe to confirm the text actually appeared.
+- **Binding an app.** Pass the bundle id when you have one; a bundle-id-shaped
+  string is accepted without being on a list of known apps. A refused launch is
+  reported as **APP_NOT_FOUND** — the device codes `16000001` (ability not found)
+  and `16000019` mean the app is not installed, not that the tool failed.
+- **Finding a bundle id**: `listApps()` cannot enumerate installed apps on this
+  platform (the public bundle API is not available), so read the names off the
+  device with `hdc-direct shell 'bm dump -a'`. That is a package query: it
+  launches nothing and observes nothing.
+- **Controlled exception — your own app, text input injection only.** When the
+  target is an app you built in this workspace, text injection may fall back to
+  the device UI-automation tool:
+  `hdc shell '/bin/uitest uiInput text <text>'` (add `-t <target>` when the
+  device target is not the default). This is the only place the rule above yields,
+  and it is narrow on purpose: your own app only, text input injection only, a
+  workspace you own. Pass the text as **plain text** — this build of
+  `uitest uiInput text` takes plaintext, not base64. Do not use it for
+  third-party apps, and do not use it to launch or to observe.
 - When the requested task is complete, call **agent.computerUse.stop()** before
   replying. Do not leave a session running after the final response.
 
@@ -60,8 +87,15 @@ await setupComputerUseRuntime({ globals: globalThis });
 
 ## Accessibility first
 
-Accessibility is the primary action path. It is semantic, precise, works on a
-background app and does not steal the user's focus.
+Accessibility is the primary action path **where an accessibility tree is
+available**. It is semantic, precise, works on a background app and does not
+steal the user's focus.
+
+**On HarmonyOS there is no accessibility tree for third-party apps** — the public
+SDK exposes no AX tree for apps you did not build, so `getAXState` and
+`elements()` give you nothing to act on. There, observe with **getScreenshot**
+and act on **screenshot coordinates** (visual mode); do not spend calls hunting
+for elements that are not there. The steps below apply where a tree exists.
 
 1. Observe, then search the returned tree for the target by its role, name,
    title, value or other visible identity.

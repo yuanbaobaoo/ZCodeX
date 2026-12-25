@@ -291,7 +291,14 @@ export class NodeExecutionAdapterRun extends NodeExecutionAdapterProcess {
     preparedOutput?.releasePreparation();
     const abortHandler = () => {
       const reason = abortSignalReason(options.signal);
-      requestStop(reason === "output_limit" ? "output_limit" : "cancelled");
+      // abort 原因区分三类：输出上限、超时（后台无进展看门狗）、其余取消。
+      requestStop(
+        reason === "output_limit"
+          ? "output_limit"
+          : reason === "timeout"
+            ? "timeout"
+            : "cancelled",
+      );
     };
     if (options.signal?.aborted) {
       requestStop("cancelled");
@@ -463,8 +470,13 @@ export class NodeExecutionAdapterRun extends NodeExecutionAdapterProcess {
         ? this.toFailure("spawn_error", exitState.error)
         : file && outputLimitExceeded
           ? { type: "output_limit" as const, message: "Command killed: output file exceeded 5GB" }
-          : (this.statusFailure(timedOut, cancelled, outputLimitExceeded, timeoutMs) ??
-            unexpectedStdinFailure);
+          : (this.statusFailure(
+              timedOut,
+              cancelled,
+              outputLimitExceeded,
+              timeoutMs,
+              internalOptions.timeoutFailureMessage,
+            ) ?? unexpectedStdinFailure);
       const status = unexpectedStdinFailure ? "failed" : baseStatus;
       const resolvedCwd =
         status === "completed" && exitState.code === 0

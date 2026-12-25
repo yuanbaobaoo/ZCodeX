@@ -11,30 +11,38 @@ import {
   type OfficialPluginCacheRetryBudget,
   writeTextFileAtomicallyWithRetry,
 } from "./official-plugin-cache-fs.js";
-import { resolveOhosSpawnableNodeExecPath } from "./mcp-node-fallback.js";
+import { probeOhosSpawnableNode } from "./mcp-node-fallback.js";
 
 type SeaModule = typeof import("node:sea");
 
 const MCP_SERVER_RELATIVE_PATH = ["dist", "mcp", "server.js"] as const;
 
-export function createBundledMcpRuntimeConfig(input: {
+export async function createBundledMcpRuntimeConfig(input: {
   cwd: string;
   env?: Record<string, string>;
   relativeServerPath?: readonly string[];
   rootPath: string;
   timeoutMs?: number;
-}): McpServerConfig | undefined {
-  // OHOS 真机（impl-04）：bundle 树 ELF 无执行位，spawn process.execPath 必 EACCES；
-  // 探测到可执行 node（harmonybrew 等）时直接 `node server.js`，跳过 plugin-host 分派。
+}): Promise<McpServerConfig | undefined> {
+  // OHOS 真机（impl-04/impl-07）：bundle 树 ELF 无执行位，spawn process.execPath 必 EACCES；
+  // 探测到可执行 node（真实 exec 试跑）时直接 `node server.js`，跳过 plugin-host 分派。
   // 直启分支不需要 plugin-host 前缀 args，因此不受 argv 缺失影响。
-  const spawnCommand = resolveOhosSpawnableNodeExecPath(process.execPath);
-  const directNode = spawnCommand !== process.execPath;
+  const probe = await probeOhosSpawnableNode({ fallbackExecPath: process.execPath });
+  const spawnCommand = probe.execPath;
+  // 探测不到可执行的 node 时不回落 electron stub：那会把失败报成误导性的
+  // `spawn …/electron EACCES`。命令改用被拒候选的真实路径（没有候选时用 PATH 里的
+  // node 名），让 spawn 错误直接点名那个文件；原因见探测日志（impl-07）。
+  const command = spawnCommand ?? probe.rejected[0]?.path ?? "node";
+  const directNode = spawnCommand === undefined || spawnCommand !== process.execPath;
   const hostPrefixArgs = directNode ? [] : officialPluginHostPrefixArgs();
   if (!hostPrefixArgs) return undefined;
-  const serverPath = join(input.rootPath, ...(input.relativeServerPath ?? MCP_SERVER_RELATIVE_PATH));
+  const serverPath = join(
+    input.rootPath,
+    ...(input.relativeServerPath ?? MCP_SERVER_RELATIVE_PATH),
+  );
   return {
     args: directNode ? [serverPath] : [...hostPrefixArgs, serverPath],
-    command: spawnCommand,
+    command,
     cwd: input.cwd,
     env: {
       ...input.env,
@@ -69,8 +77,9 @@ export async function writeOfficialPluginRuntimeManifest(
   if (manifest.mcpServers === undefined) return;
   const mcpServers = asRecord(manifest.mcpServers);
   // OHOS 直启分支同理：命中可执行 node 时不需要 plugin-host 前缀。
-  const spawnCommand = resolveOhosSpawnableNodeExecPath(process.execPath);
-  const directNode = spawnCommand !== process.execPath;
+  const probe = await probeOhosSpawnableNode({ fallbackExecPath: process.execPath });
+  const spawnCommand = probe.execPath;
+  const directNode = spawnCommand === undefined || spawnCommand !== process.execPath;
   const hostPrefixArgs = directNode ? [] : officialPluginHostPrefixArgs();
   if (!hostPrefixArgs) return;
 
@@ -92,9 +101,11 @@ export async function writeOfficialPluginRuntimeManifest(
     ) {
       throw new Error("Official plugin manifest has invalid MCP server args.");
     }
-    // OHOS 真机（impl-04）：同 createBundledMcpRuntimeConfig——exec process.execPath 必
-    // EACCES；探测到可执行 node 时直接 `node server.mjs`，跳过 plugin-host 分派。
-    mcpServer.command = spawnCommand;
+    // OHOS 真机（impl-04/impl-07）：同 createBundledMcpRuntimeConfig——exec process.execPath
+    // 必 EACCES；探测到可执行 node 时直接 `node server.mjs`，跳过 plugin-host 分派。
+    // 探测失败时不覆盖用户声明的命令，也不塞 electron stub：保留 manifest 里的命令
+    // （通常是 PATH 里的 node），失败原因见探测日志。
+    if (spawnCommand) mcpServer.command = spawnCommand;
     // 文档插件使用 dist/server.mjs；统一覆盖成 dist/mcp/server.js 会导致启动失败。
     mcpServer.args = directNode
       ? serverArgs.map((arg) => arg.replaceAll("${ZCODE_PLUGIN_ROOT}", input.rootPath))

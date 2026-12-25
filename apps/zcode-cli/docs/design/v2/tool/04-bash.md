@@ -98,6 +98,7 @@ provider-visible output 以本文“模型 result 映射规则”为基线。
   字节，adapter 也要在 spawn 前创建该文件。新 Bash 执行不再生成第二个 stderr 日志文件；
   历史 split-path 字段只用于兼容读取，不能同时暴露给 provider。
 - 后台任务登记到任务注册表时另存命令原文。compaction 补回运行中的后台命令时用它，文字见 [rewind-compact](../rewind-compact.md) 的“后台任务状态”。
+- 后台命令没有时间上限，只受无进展看门狗约束：看门狗按输出字节数计时，字节数不再增长连续超过阈值（默认 15 分钟，`ZCODE_BACKGROUND_EXEC_NO_PROGRESS_MS` 可覆盖）就把命令停成超时终态，按 timeout 走同一条完成通知——模型收到短通知，界面显示失败而不是一直停在「处理中」。判据是输出字节数而不是心跳：心跳每秒都在发，卡死的命令也照发。
 - 后台任务完成、失败、timeout、cancel 或 output-limit 停止后，runtime 需要把一条短 `<task-notification>` 注入下一次模型请求的消息历史。通知只包含 `task-id`、可选 `tool-use-id`、状态、摘要和输出文件路径，不包含完整 stdout/stderr；模型需要读取日志时继续调用 `Read`。
 - 结构化 `status`、`exitCode`、`stdoutBytes`、artifact path 等字段保留在结构化 output、事件、UI、ZCode app-server 和 debug 中；不应成为模型可见结果的主要形态。
 - App 工具卡（V4 投影与 legacy 快照路径相同）：后台命令的 failed 通知覆盖启动 ACK，并写成标准 tool error。Execute 卡片显示通知摘要 `Background command "<description 或 command>" failed with exit code <N>`（没有退出码时省略 `with exit code <N>`），不再显示命令输出或启动 ACK；输出仍在输出文件中。
@@ -130,7 +131,7 @@ provider-visible output 以本文“模型 result 映射规则”为基线。
 5. 将 session cwd 规范化为绝对路径并作为命令工作目录；Bash tool 输入不接受自定义 `cwd`。
    命令结束后，捕获到的 cwd 在 workspace 内时，按 workspace root 的写法加相对路径写回 session cwd；离开 workspace 时写回 workspace root 原样。同一目录的不同写法（symlink、`/private` 别名、盘符大小写）写回后与 root 写法相同，环境公告不会把它当成目录变化。
 6. 调用统一 shell adapter，以 shell mode 执行 `command`。
-7. 默认前台等待预算按配置，允许输入覆盖但不能超过最大值；后台提交后必须清除该预算。
+7. 默认前台等待预算按配置，允许输入覆盖但不能超过最大值；后台提交后必须清除该预算，后台命令此后由无进展看门狗兜底。
 8. 超过进度阈值后开始进度流。
 9. 支持 `run_in_background`，并记录 background task。
 10. 支持用户或 assistant 自动把长任务转后台。

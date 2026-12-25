@@ -10,7 +10,7 @@ import {
 
 function emulatorProfile(): OhosDeviceProfile {
   return {
-    type: "zcode-ohos-device-profile",
+    type: "zcodex-device-profile",
     productModel: "emulator",
     hardwareModel: "emulator",
     deviceType: "2in1",
@@ -20,7 +20,7 @@ function emulatorProfile(): OhosDeviceProfile {
 
 function realDeviceProfile(): OhosDeviceProfile {
   return {
-    type: "zcode-ohos-device-profile",
+    type: "zcodex-device-profile",
     productModel: "HAD-W32",
     hardwareModel: "L1001",
     deviceType: "2in1",
@@ -46,7 +46,7 @@ test("resolveOhosDeviceProfilePaths 覆盖 flat 与 haps 双形态", () => {
 test("parseOhosDeviceProfile 判废矩阵：非 JSON/缺字段/空串/坏时间戳", () => {
   assert.equal(parseOhosDeviceProfile("not-json"), undefined);
   assert.equal(parseOhosDeviceProfile('{"type":"other"}'), undefined);
-  assert.equal(parseOhosDeviceProfile('{"type":"zcode-ohos-device-profile"}'), undefined);
+  assert.equal(parseOhosDeviceProfile('{"type":"zcodex-device-profile"}'), undefined);
   assert.equal(
     parseOhosDeviceProfile(
       JSON.stringify({ ...emulatorProfile(), productModel: "  " }),
@@ -58,6 +58,14 @@ test("parseOhosDeviceProfile 判废矩阵：非 JSON/缺字段/空串/坏时间�
     undefined,
   );
   assert.deepEqual(parseOhosDeviceProfile(JSON.stringify(realDeviceProfile())), realDeviceProfile());
+});
+
+test("parseOhosDeviceProfile 接受设备上已存在的旧 type 画像", () => {
+  // 设备上已有的画像的 type 不是当前取值：照样解析，模拟器判定不回落真机。
+  const legacy = { ...emulatorProfile(), type: "zcode-ohos-device-profile" as const };
+  const parsed = parseOhosDeviceProfile(JSON.stringify(legacy));
+  assert.deepEqual(parsed, legacy);
+  assert.equal(parsed !== undefined && isOhosEmulatorProfile(parsed), true);
 });
 
 test("isOhosEmulatorProfile：emulator 字面量命中，真机型号不命中", () => {

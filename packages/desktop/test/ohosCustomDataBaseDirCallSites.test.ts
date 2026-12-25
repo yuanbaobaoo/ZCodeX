@@ -46,7 +46,7 @@ describe("OHOS 自定义数据目录设置的调用点", () => {
   });
 
   it("早引导在 OHOS 运行期不应用自定义数据目录并打出告警", async () => {
-    const dataRoot = await mkdtemp(join(tmpdir(), "zcode-ohos-dbdir-"));
+    const dataRoot = await mkdtemp(join(tmpdir(), "zcodex-dbdir-"));
     tempDirs.push(dataRoot);
     await mkdir(join(dataRoot, "v2"), { recursive: true });
     await writeFile(

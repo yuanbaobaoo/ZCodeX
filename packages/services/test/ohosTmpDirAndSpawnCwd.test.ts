@@ -9,7 +9,7 @@ import { ensureOhosTmpDir, ohosTmpDirPath } from "../src/ohos/ohosTmpDir.js";
 import { resolveDefaultSpawnCwd } from "../src/ohos/ohosSpawnCwd.js";
 
 test("ensureOhosTmpDir: 创建沙箱内的 .zcode/tmp 且权限 0700", () => {
-  const base = mkdtempSync(join(tmpdir(), "zcode-ohos-tmp-"));
+  const base = mkdtempSync(join(tmpdir(), "zcodex-tmp-"));
   try {
     const dir = ensureOhosTmpDir(base);
     assert.equal(dir, join(base, ".zcode", "tmp"));
@@ -21,7 +21,7 @@ test("ensureOhosTmpDir: 创建沙箱内的 .zcode/tmp 且权限 0700", () => {
 });
 
 test("ensureOhosTmpDir: 目录已存在时幂等", () => {
-  const base = mkdtempSync(join(tmpdir(), "zcode-ohos-tmp-"));
+  const base = mkdtempSync(join(tmpdir(), "zcodex-tmp-"));
   try {
     const first = ensureOhosTmpDir(base);
     const second = ensureOhosTmpDir(base);
@@ -71,7 +71,7 @@ test("applyOhosExecShimToProcessEnv: shim 缺失时不注入、存在时前置�
 // 隐藏缺陷的回归：真实 home 在没有全盘权限时不可读，以它作 spawn cwd 会直接失败，
 // agent 的 Bash 与终端因此不可用（impl-03 §4、impl-04）。
 test("resolveDefaultSpawnCwd: OHOS 且真实 home 可读时落到真实 home", () => {
-  const home = mkdtempSync(join(tmpdir(), "zcode-ohos-cwd-"));
+  const home = mkdtempSync(join(tmpdir(), "zcodex-cwd-"));
   const previous = process.env.ZCODE_OHOS_REAL_HOME;
   process.env.ZCODE_OHOS_REAL_HOME = home;
   try {
@@ -85,7 +85,7 @@ test("resolveDefaultSpawnCwd: OHOS 且真实 home 可读时落到真实 home", (
 });
 
 test("resolveDefaultSpawnCwd: OHOS 且真实 home 不可读时落应用沙箱", () => {
-  const missing = join(tmpdir(), "zcode-ohos-cwd-missing-home");
+  const missing = join(tmpdir(), "zcodex-cwd-missing-home");
   const previous = process.env.ZCODE_OHOS_REAL_HOME;
   process.env.ZCODE_OHOS_REAL_HOME = missing;
   try {

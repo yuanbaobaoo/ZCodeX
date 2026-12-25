@@ -27,12 +27,12 @@ import {
 // impl-07：zcode 自身子进程里的 hdc 统一走随包 hdc-direct；devecocli 用镜像 CLT 根。
 
 function makeSandboxBase(): string {
-  return mkdtempSync(join(tmpdir(), "zcode-ohos-bridge-"));
+  return mkdtempSync(join(tmpdir(), "zcodex-bridge-"));
 }
 
 /** 假 CLT 根：目录形状与真实 command-line-tools 一致，够 devecocli 校验。 */
 function makeFakeClt(): string {
-  const clt = mkdtempSync(join(tmpdir(), "zcode-ohos-clt-"));
+  const clt = mkdtempSync(join(tmpdir(), "zcodex-clt-"));
   const toolchains = join(clt, "sdk", "default", "openharmony", "toolchains");
   mkdirSync(toolchains, { recursive: true });
   // node/ohpm/hvigor 的三条入口是 devecocli 的 realpath 校验对象，bin 下的文件必须存在。
@@ -439,6 +439,120 @@ test("applyOhosUserShellEnvToProcessEnv: 镜像根建不出来时清掉 devecocl
     }
     rmSync(base, { recursive: true, force: true });
     rmSync(clt, { recursive: true, force: true });
+  }
+});
+
+test("applyOhosUserShellEnvToProcessEnv: 清理按两种生成标记识别，设备上残留的启动器仍被清掉", () => {
+  const base = makeSandboxBase();
+  const saved = {
+    PATH: process.env.PATH,
+    ZCODE_OHOS_REAL_HOME: process.env.ZCODE_OHOS_REAL_HOME,
+    COMMAND_LINE_TOOL_PATH: process.env.COMMAND_LINE_TOOL_PATH,
+    DEVECO_CLI_CLT_PATH: process.env.DEVECO_CLI_CLT_PATH,
+    ZCODE_OHOS_HDC_BRIDGE: process.env.ZCODE_OHOS_HDC_BRIDGE,
+    HDC_KEY_DIR: process.env.HDC_KEY_DIR,
+  };
+  try {
+    const binDir = ohosSshWrapperBinDir(base);
+    mkdirSync(binDir, { recursive: true });
+    // 设备上残留的启动器：首行带另一种生成标记。
+    writeFileSync(
+      join(binDir, "hdc"),
+      "#!/bin/sh\n# zcode-ohos 生成（可安全删除，下次启动重建）。\nexec /bin/true\n",
+      { mode: 0o755 },
+    );
+    // 用户自己放的文件：没有生成标记，清理时必须保留。
+    writeFileSync(join(binDir, "hdc-direct"), "#!/bin/sh\nexec /bin/true\n", { mode: 0o755 });
+
+    delete process.env.COMMAND_LINE_TOOL_PATH;
+    delete process.env.DEVECO_CLI_CLT_PATH;
+    process.env.ZCODE_OHOS_HDC_BRIDGE = "0";
+    process.env.PATH = "/snapshot/bin:/usr/bin";
+    applyOhosUserShellEnvToProcessEnv(() => {}, base);
+
+    assert.equal(existsSync(join(binDir, "hdc")), false, "带旧标记的启动器被清理");
+    assert.equal(existsSync(join(binDir, "hdc-direct")), true, "不带标记的文件保留");
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("ensureOhosDevecocliLauncher: 真实 home 可读时注入 HOME，读不到时不注入", () => {
+  const base = makeSandboxBase();
+  const clt = makeFakeClt();
+  const readableHome = mkdtempSync(join(tmpdir(), "zcodex-home-"));
+  try {
+    const mirrorRoot = ensureOhosDevecocliCltMirror(base, clt) as string;
+    const binDir = ensureOhosDevecocliLauncher(base, mirrorRoot, readableHome) as string;
+    const content = readFileSync(join(binDir, "devecocli"), "utf8");
+    assert.equal(content.includes(`HOME='${readableHome}'`), true, "可读时注入 HOME");
+    // HOME 的设置排在排障分支之前：两条路径同一条 HOME 语义。
+    assert.equal(
+      content.indexOf("export HOME") < content.indexOf("ZCODE_OHOS_DEVECOCLI_REAL_CLT"),
+      true,
+      "HOME 在排障分支之前",
+    );
+
+    // 真实 home 读不到：不注入 HOME，devecocli 沿用进程 HOME。
+    const missingHome = join(base, "no-such-home");
+    const fallbackBin = ensureOhosDevecocliLauncher(base, mirrorRoot, missingHome) as string;
+    const fallback = readFileSync(join(fallbackBin, "devecocli"), "utf8");
+    assert.doesNotMatch(fallback, /^HOME=/mu);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+    rmSync(clt, { recursive: true, force: true });
+    rmSync(readableHome, { recursive: true, force: true });
+  }
+});
+
+test("applyOhosUserShellEnvToProcessEnv: devecocli 的有效 HOME 下发给子进程", () => {
+  const base = makeSandboxBase();
+  const clt = makeFakeClt();
+  const readableHome = mkdtempSync(join(tmpdir(), "zcodex-home-"));
+  const saved = {
+    PATH: process.env.PATH,
+    ZCODE_OHOS_REAL_HOME: process.env.ZCODE_OHOS_REAL_HOME,
+    ZCODE_OHOS_DEVECOCLI_HOME: process.env.ZCODE_OHOS_DEVECOCLI_HOME,
+    COMMAND_LINE_TOOL_PATH: process.env.COMMAND_LINE_TOOL_PATH,
+    DEVECO_CLI_CLT_PATH: process.env.DEVECO_CLI_CLT_PATH,
+    ZCODE_OHOS_HDC_BRIDGE: process.env.ZCODE_OHOS_HDC_BRIDGE,
+    HDC_KEY_DIR: process.env.HDC_KEY_DIR,
+  };
+  try {
+    process.env.COMMAND_LINE_TOOL_PATH = clt;
+    delete process.env.DEVECO_CLI_CLT_PATH;
+    delete process.env.ZCODE_OHOS_HDC_BRIDGE;
+    process.env.ZCODE_OHOS_REAL_HOME = readableHome;
+    process.env.PATH = "/snapshot/bin:/usr/bin";
+
+    applyOhosUserShellEnvToProcessEnv(() => {}, base);
+    const binDir = ohosSshWrapperBinDir(base);
+    const content = readFileSync(join(binDir, "devecocli"), "utf8");
+    assert.equal(content.includes(`HOME='${readableHome}'`), true, "启动器带 HOME");
+    assert.equal(process.env.ZCODE_OHOS_DEVECOCLI_HOME, readableHome, "有效 HOME 下发给子进程");
+
+    // 真实 home 读不到：启动器不注入 HOME，有效 HOME 回落到进程 HOME。
+    process.env.ZCODE_OHOS_REAL_HOME = join(base, "no-such-home");
+    applyOhosUserShellEnvToProcessEnv(() => {}, base);
+    const fallback = readFileSync(join(binDir, "devecocli"), "utf8");
+    assert.doesNotMatch(fallback, /^HOME=/mu);
+    assert.equal(
+      process.env.ZCODE_OHOS_DEVECOCLI_HOME,
+      process.env.HOME,
+      "有效 HOME 回落进程 HOME",
+    );
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(base, { recursive: true, force: true });
+    rmSync(clt, { recursive: true, force: true });
+    rmSync(readableHome, { recursive: true, force: true });
   }
 });
 

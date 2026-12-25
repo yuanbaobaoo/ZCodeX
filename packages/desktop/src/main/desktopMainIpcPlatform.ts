@@ -16,6 +16,7 @@ import {
   stringArraySchema,
   webRemoteControlWorkspaceTargetsSchema,
   ZCODE_OHOS_FULL_DISK_ACCESS_ENV_KEY,
+  ZCODE_OHOS_USER_FILE_ACCESS_ENV_KEY,
   type DesktopCommandId,
   type ApplicationIconRequest,
   type Locale,
@@ -53,6 +54,7 @@ import { writeOhosWindowThemeFile } from "./desktopOhosWindowTheme.js";
 import {
   buildOhosFullDiskAccessStatus,
   readOhosFullDiskAccessStatus,
+  readOhosUserFileAccessEnabledSync,
   watchOhosFullDiskAccessGranted,
   writeOhosFullDiskAccessRequest,
 } from "./desktopOhosFullDiskAccess.js";
@@ -448,7 +450,10 @@ export function registerPlatformIpcHandlers(options: {
       // 同步刷新 env 快照：早期引导注入的值在 ArkTS 首写桥文件前可能偏旧，
       // 之后拉起的 host/agent 经 spawn env 拿到纠正值（impl-04）。
       process.env[ZCODE_OHOS_FULL_DISK_ACCESS_ENV_KEY] = granted ? "1" : "0";
-      pushFullDiskAccessStatus(buildOhosFullDiskAccessStatus(granted));
+      // 用户目录读写状态单独刷新：判据是真实 home 实际可读，与全盘权限无关。
+      const realHomeReadable = readOhosUserFileAccessEnabledSync();
+      process.env[ZCODE_OHOS_USER_FILE_ACCESS_ENV_KEY] = realHomeReadable ? "1" : "0";
+      pushFullDiskAccessStatus(buildOhosFullDiskAccessStatus(granted, realHomeReadable));
     }, options.logger);
   }
 

@@ -38,8 +38,8 @@ describe("resolvePluginRuntimeFeatures", () => {
     });
   });
 
-  it("exposes only the stateless modern node_repl runtime, served from the host root", () => {
-    const enabledServers = resolveBuiltInNodeReplMcpServers({
+  it("exposes only the stateless modern node_repl runtime, served from the host root", async () => {
+    const enabledServers = await resolveBuiltInNodeReplMcpServers({
       pluginOutcome: outcome([
         plugin("node-repl-host@zcode-plugins-official", true, "/tmp/host"),
         plugin("browser-use@zcode-plugins-official", true),
@@ -66,20 +66,20 @@ describe("resolvePluginRuntimeFeatures", () => {
     expect(enabledServers.browser_use).toBeUndefined();
   });
 
-  it("does not register node_repl when the shared host is missing", () => {
+  it("does not register node_repl when the shared host is missing", async () => {
     // 宿主缺失只能安全地不注册：没有宿主可跑，绝不回退到某个插件包里的旧产物。
     expect(
-      resolveBuiltInNodeReplMcpServers({
+      await resolveBuiltInNodeReplMcpServers({
         pluginOutcome: outcome([plugin("browser-use@zcode-plugins-official", true)]),
         workingDirectory: "/workspace",
       }),
     ).toEqual({});
   });
 
-  it("serves Computer Use without the Browser Use package", () => {
+  it("serves Computer Use without the Browser Use package", async () => {
     // 回归（2026-09-11）：宿主产物过去只从 browser-use 的 rootPath 取，browser-use 包缺失时
     // 即便 CUA 启用也拿不到宿主。三个包独立后两个能力对称。
-    const servers = resolveBuiltInNodeReplMcpServers({
+    const servers = await resolveBuiltInNodeReplMcpServers({
       pluginOutcome: outcome([
         plugin("node-repl-host@zcode-plugins-official", true, "/tmp/host"),
         plugin("computer-use@zcode-plugins-official", true, "/tmp/cua-plugin"),
@@ -107,9 +107,9 @@ describe("resolvePluginRuntimeFeatures", () => {
   // runtimeFeatureBrowserUse=false 且用户 MCP 配置为 0 时，mcp.startup 仍 serverCount=1 / toolCount=3）。
   // 根因是这里只判断「browser-use 包存在」，漏掉了 plugin.enabled；
   // 而同一份 pluginOutcome 在 resolvePluginRuntimeFeatures 里是判断 enabled 的，两条路径语义分叉。
-  it("does not register node_repl when the browser-use plugin is disabled", () => {
+  it("does not register node_repl when the browser-use plugin is disabled", async () => {
     expect(
-      resolveBuiltInNodeReplMcpServers({
+      await resolveBuiltInNodeReplMcpServers({
         pluginOutcome: outcome([
           plugin("node-repl-host@zcode-plugins-official", true, "/tmp/host"),
           plugin("browser-use@zcode-plugins-official", false),
@@ -119,8 +119,8 @@ describe("resolvePluginRuntimeFeatures", () => {
     ).toEqual({});
   });
 
-  it("keeps the shared host and CUA runtime roots separate", () => {
-    const servers = resolveBuiltInNodeReplMcpServers({
+  it("keeps the shared host and CUA runtime roots separate", async () => {
+    const servers = await resolveBuiltInNodeReplMcpServers({
       pluginOutcome: outcome([
         plugin("node-repl-host@zcode-plugins-official", true, "/tmp/host"),
         plugin("browser-use@zcode-plugins-official", false, "/tmp/browser-plugin"),
@@ -139,9 +139,9 @@ describe("resolvePluginRuntimeFeatures", () => {
     ).toBeUndefined();
   });
 
-  it("does not register node_repl when the browser-use plugin is absent", () => {
+  it("does not register node_repl when the browser-use plugin is absent", async () => {
     expect(
-      resolveBuiltInNodeReplMcpServers({
+      await resolveBuiltInNodeReplMcpServers({
         pluginOutcome: outcome([plugin("browser@third-party", true)]),
         workingDirectory: "/workspace",
       }),

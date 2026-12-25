@@ -3998,13 +3998,19 @@ const zhCN: Record<string, string> = {
   "settings.dataBaseDirForbiddenInstallDir":
     "不能选择 ZCode 安装目录作为数据存储路径。请选择安装目录之外的文件夹。",
   "settings.dataBaseDirRestartRequired": "数据已保存，重启应用后生效。",
-  "ohos.fullDiskAccess.prompt": "建议开启「访问全盘文件」权限，终端与 Agent 才能访问未授权的目录。",
+  "ohos.fullDiskAccess.prompt":
+    "「访问全盘文件」是可选增强：开启后终端与 Agent 访问公共目录不再弹窗；不开启也能正常使用终端与 Agent。",
   "ohos.fullDiskAccess.promptAction": "去开启",
   "occupationOnboarding.osTitle": "鸿蒙系统环境介绍",
-  "occupationOnboarding.osDescription": "针对 HarmonyOS 的一项可选系统权限说明",
+  "occupationOnboarding.osDescription": "针对 HarmonyOS 的两项文件访问权限说明",
+  "occupationOnboarding.osUserFileTitle": "用户目录访问",
+  "occupationOnboarding.osUserFileAvailable": "可用",
+  "occupationOnboarding.osUserFileUnavailable": "不可用",
+  "occupationOnboarding.osUserFileBody":
+    "读取与修改真实 home、Documents/Download 等用户目录下的文件。系统随应用安装授予，无需手动开启；真实 home 是否可读以实际读取结果为准。",
   "occupationOnboarding.osFullDiskTitle": "访问全盘文件（可选）",
   "occupationOnboarding.osFullDiskBody":
-    "开启后终端与 Agent 可访问未授权的任意目录；不开启也能正常使用编辑器、Agent 与已打开的项目（zsh 环境及其中安装的工具链不受影响）。需要时随时可在 系统设置 → 应用 → ZCode 或本页开启。",
+    "开启后终端与 Agent 访问公共目录不再弹窗；这是可选增强，不开启也能正常使用编辑器、Agent、终端与已打开的项目（zsh 环境及其中安装的工具链不受影响）。需要时随时可在 系统设置 → 应用 → ZCode 或本页开启。",
   "occupationOnboarding.osStatusGranted": "已开启",
   "occupationOnboarding.osStatusDenied": "未开启",
   "occupationOnboarding.osJump": "跳转开启",

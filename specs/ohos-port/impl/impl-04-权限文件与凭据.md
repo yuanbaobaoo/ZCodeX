@@ -12,21 +12,24 @@
 
 ### 1 系统权限（module.json5）
 
-| 权限                                           | 类型 / 授予            | 作用                                                                                                                             | 缺失后果                                                                                               |
-| ---------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `CUSTOM_SANDBOX`                               | system_grant           | 允许 exec **用户目录 ELF**（zsh 环境里的工具链）                                                                                 | 终端/agent 执行用户安装的工具报 EPERM（toybox 文案与"未安装"相同）                                     |
-| `kernel.ALLOW_WRITABLE_CODE_MEMORY`（+define） | 受限 ACL               | 阻止 libadapter 向 Chromium 进程注入 jitless                                                                                     | renderer 退回解释执行，WebAssembly 不可用                                                              |
-| `READ_WRITE_DESKTOP_DIRECTORY`                 | 受限 ACL（user_grant） | 仅 Desktop 目录读写                                                                                                              | Desktop 读写 EPERM（已授全盘也不行）                                                                   |
-| `ACCESS_USER_FULL_DISK`                        | manual_settings        | 真实用户目录访问（Desktop 之外的 home、Documents/Download 等公共目录）；未授权时走沙箱；引导见 [文件与目录权限](#文件与目录权限) | 真实 home 读不到：用户 shell 环境不采集/不注入、`~/.ssh/config` 不可读；数据根恒落沙箱，主流程不受影响 |
-| `CONTROL_DEVICE`                               | manual_settings（ACL） | 输入注入、跨应用拉起、应用枚举                                                                                                   | 电脑控制整体不可用（注入 201）                                                                         |
-| `CUSTOM_SCREEN_CAPTURE`                        | user_grant             | `@ohos.screenshot` 截屏 + 帧流录屏                                                                                               | 截图/录屏不可用                                                                                        |
-| `MICROPHONE`                                   | user_grant             | 语音输入采集                                                                                                                     | 语音输入不可用                                                                                         |
-| `READ_PASTEBOARD`                              | system_grant（受限）   | 读剪贴板（粘贴图片/文本）                                                                                                        | 读取剪贴板被拒                                                                                         |
-| `FILE_ACCESS_PERSIST`                          | system_grant           | 选择器授权持久化                                                                                                                 | 每次重新选择文件                                                                                       |
-| `INTERNET` / `GET_NETWORK_INFO`                | system_grant           | 网络与网络状态                                                                                                                   | 无法联网                                                                                               |
+| 权限                                           | 类型 / 授予              | 作用                                                                               | 缺失后果                                                                                               |
+| ---------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `CUSTOM_SANDBOX`                               | system_grant             | 允许 exec **用户目录 ELF**（zsh 环境里的工具链）                                   | 终端/agent 执行用户安装的工具报 EPERM（toybox 文案与"未安装"相同）                                     |
+| `kernel.ALLOW_WRITABLE_CODE_MEMORY`（+define） | 受限 ACL                 | 阻止 libadapter 向 Chromium 进程注入 jitless                                       | renderer 退回解释执行，WebAssembly 不可用                                                              |
+| `READ_WRITE_DESKTOP_DIRECTORY`                 | 受限 ACL（user_grant）   | 仅 Desktop 目录读写                                                                | Desktop 读写 EPERM（已授全盘也不行）                                                                   |
+| `READ_WRITE_USER_FILE`                         | system_grant（受限 ACL） | 访问并修改**用户目录**下的文件（真实 home 及其下的 Documents/Download 等公共路径） | 真实 home 读不到：用户 shell 环境不采集/不注入、`~/.ssh/config` 不可读；数据根恒落沙箱，主流程不受影响 |
+| `ACCESS_USER_FULL_DISK`                        | manual_settings          | 用户**公共路径**免弹窗访问（可选增强）；引导见 [文件与目录权限](#文件与目录权限)   | 只影响公共路径的访问方式：真实 home 可读性不变，终端与 Agent 的可用性不变                              |
+| `CONTROL_DEVICE`                               | manual_settings（ACL）   | 输入注入、跨应用拉起、应用枚举                                                     | 电脑控制整体不可用（注入 201）                                                                         |
+| `CUSTOM_SCREEN_CAPTURE`                        | user_grant               | `@ohos.screenshot` 截屏 + 帧流录屏                                                 | 截图/录屏不可用                                                                                        |
+| `MICROPHONE`                                   | user_grant               | 语音输入采集                                                                       | 语音输入不可用                                                                                         |
+| `READ_PASTEBOARD`                              | system_grant（受限）     | 读剪贴板（粘贴图片/文本）                                                          | 读取剪贴板被拒                                                                                         |
+| `FILE_ACCESS_PERSIST`                          | system_grant             | 选择器授权持久化                                                                   | 每次重新选择文件                                                                                       |
+| `INTERNET` / `GET_NETWORK_INFO`                | system_grant             | 网络与网络状态                                                                     | 无法联网                                                                                               |
 
 - `requestPermissionsFromUser` 与 `openPermissionOnSetting` 的适用类型见 §2；受限 ACL 由 debug Profile 携带（`devecocli signature generate` 按 `module.json5` 自动申请），缺 ACL 时装机报 **9568289**。
 - 电脑控制的权限聚合只要求 `CONTROL_DEVICE + CUSTOM_SCREEN_CAPTURE` 两个产品权限（[impl-06](impl-06-本机电脑控制.md)）；不声明 `SYSTEM_FLOAT_WINDOW`，也不创建自定义指针窗口。
+- `READ_WRITE_USER_FILE` 与 `ACCESS_USER_FULL_DISK` **不是包含关系、不能互相替代**：前者是 system_grant（声明 + Profile ACL 即装机即授，用户零操作、无设置开关），后者是 manual_settings（只能由用户在系统设置手动开启）。
+- 真实 home 是否可读以 `isOhosRealHomeReadable()`（对真实 home 做 `accessSync(R_OK|X_OK)`）为**唯一判据**，不等价于任何权限的 token：system_grant 的权限授权状态恒为已授权，manual_settings 的权限可能已授权而真实 home 仍读不到。
 - 删权限前先确认没有代码路径依赖：`module.json5` 里的注释（如权限与 spec 的对应关系）就是线索。
 
 ### 2 授权 API 语义（决定 UX 的关键）
@@ -60,26 +63,38 @@ libelectron 的 V8 为间接 Local ABI，而 `v8::Object::Get` 的 Smi 快路径
 
 ### 5 内核 / 沙箱约束
 
-| 约束                                 | 事实                                                                                                                                                                                                                                                                   | 对策                                                                                                                          |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| io_uring 被 seccomp 拒               | syscall 425 → SIGSYS；host 不继承 env 无法注入变量                                                                                                                                                                                                                     | 构建期二进制补丁（见 impl-03）                                                                                                |
-| el1 bundle noexec                    | HAP 安装区 ELF 不可 exec；不分发随包 shell 二进制                                                                                                                                                                                                                      | 终端用系统 `/usr/bin/zsh`（由 broker 持有，见 impl-03）                                                                       |
-| ptmx 被拒                            | openpty/forkpty 不可用                                                                                                                                                                                                                                                 | broker 持有 zsh + 管道哑终端（见 impl-03）                                                                                    |
-| `/storage/Users` 顶层不可枚举        | readdir/glob 返回空，子目录直访正常                                                                                                                                                                                                                                    | `resolveOhosRealHome` 优先 `currentUser`，其次首个非隐藏目录                                                                  |
-| appspawn env 隔离                    | host 不继承 main env                                                                                                                                                                                                                                                   | 登录 shell 快照在 main/host 双入口各自应用；沙箱数据根补丁在每个子进程入口各自应用（见 impl-03）                              |
-| 用户目录 ELF 默认禁 exec             | debug_hap 域 MAC 拦截                                                                                                                                                                                                                                                  | `CUSTOM_SANDBOX`；保持本地 debug 签名                                                                                         |
-| 用户文件属主被虚拟化                 | `/storage/Users` 属主恒为 file_manager ≠ 应用 uid，chmod/chown 被忽略                                                                                                                                                                                                  | ssh/scp wrapper 统一加 `-F`（见 impl-03）                                                                                     |
-| 子进程视图由启动方式决定             | main/GPU 由 appspawn 拉起（`/usr/bin` 完整）；Renderer/NodeService 由 nativespawn 拉起（`/usr/bin` 是 0411 空挂载）                                                                                                                                                    | agent 用 `/bin` 或用户环境工具；shebang 由 exec shim 兜底                                                                     |
-| main 同步 `child_process` 会终止应用 | 同步 spawn/execFile 任一目标都 SIGABRT；异步 spawn 可用                                                                                                                                                                                                                | 同步路径禁用；异步仅限登录 shell 采集与终端 broker 两条登记路径                                                               |
-| `/tmp` 可写但跨进程共享              | 属主/组 expert(1076)、2770 sticky；应用 token 在 expert 组，实际可写，但不是应用沙箱                                                                                                                                                                                   | agent/终端 `TMPDIR=<el2 files>/.zcode/tmp`；不要硬编码 `/tmp`                                                                 |
-| 未签名来源 ELF 副本被拦 exec         | 随包 zsh 副本一律 EACCES                                                                                                                                                                                                                                               | 终端直接使用系统 `/usr/bin/zsh`                                                                                               |
-| AF_UNIX 路径 bind 被拦截             | `/storage/Users` 上 `listen()` EPERM                                                                                                                                                                                                                                   | socket 落 el2 区，`ZCODE_OHOS_SOCKET_DIR` 下发                                                                                |
-| 管道执行合并 stderr→stdout           | agent Bash 失败时 `stderr` 为空、错误在 `stdout`                                                                                                                                                                                                                       | 依赖 stderr 的判定必须同时看 stdout                                                                                           |
-| bundle 树 ELF 无执行位               | 安装区 `libs/.../electron` 与 `libelectron.so` 是 0644，stdio MCP 全起不来                                                                                                                                                                                             | bootstrap 解析可执行 node（`ZCODE_OHOS_SPAWNABLE_NODE` → PATH → harmonybrew）；根治需打包侧加执行位                           |
-| `~/` 恒指应用沙箱                    | agent 的 `HOME` 恒是沙箱 el2 base（host 侧自算），与全盘授权无关                                                                                                                                                                                                       | 提示词教判定配方（见 §6）                                                                                                     |
-| HarmonyOS 工程路径含中文             | DevEco 工具链限制（非平台/zcode 限制）：`devecocli create` 拒绝非 ASCII 路径（`Project path can only contain letters, digits, dots, underscores, hyphens or slashes (/)`），`hvigor` 报 `00306003 Invalid project path`（允许空格/括号/@，不允许中文；父目录同样受限） | 工作区可以含中文，但工程建在纯 ASCII 路径（如 `~/Documents/demo`）；Agent 遇到时先说明原因并建议换路径/重命名，不要静默切目录 |
-| `Desktop` 读写 EPERM                 | 已授全盘权限也不行，Desktop 走独立受限权限                                                                                                                                                                                                                             | 另声明 `READ_WRITE_DESKTOP_DIRECTORY`（见本文「文件与目录权限」）                                                             |
-| 用户自装 CLT 的 node 无执行位        | `~/local/commandline-tools-*/node/bin/node` 0644，hvigorw/devecocli 构建报权限错                                                                                                                                                                                       | agent 首次构建前 `chmod +x`；配方已入 `ohos-dev` bundled skill                                                                |
+| 约束                                 | 事实                                                                                                                                                                                                                                                                   | 对策                                                                                                                                                                                                                                                                                        |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| io_uring 被 seccomp 拒               | syscall 425 → SIGSYS；host 不继承 env 无法注入变量                                                                                                                                                                                                                     | 构建期二进制补丁（见 impl-03）                                                                                                                                                                                                                                                              |
+| el1 bundle 里的 ELF 不可 exec        | 闸门是 OHOS 二进制签名（ELF `.codesign` 段，BinSec `CheckSigned`）：随包 ELF 缺该段一律 EACCES，与路径、执行位、noexec 无关；应用自身命名空间里 bundle/el2/storage 均无 noexec                                                                                         | 随包 ELF 在打包期自签（见 impl-01「打包期原生二进制自签」）；终端用系统 `/usr/bin/zsh`（由 broker 持有，见 impl-03）                                                                                                                                                                        |
+| ptmx 被拒                            | openpty/forkpty 不可用                                                                                                                                                                                                                                                 | broker 持有 zsh + 管道哑终端（见 impl-03）                                                                                                                                                                                                                                                  |
+| glibc 动态链接 ELF 在 OHOS 跑不起来  | 设备只有 `/lib/ld-musl-aarch64.so.1`，`/lib/ld-linux-aarch64.so.1` 不存在；glibc 动态的随包工具自签后由 EACCES 变 ENOENT                                                                                                                                               | 只签静态链接或解释器在 OHOS 存在的 ELF；glibc 动态的随包工具在打包期跳过并记录原因（见 impl-01「打包期原生二进制自签」）                                                                                                                                                                    |
+| `/storage/Users` 顶层不可枚举        | readdir/glob 返回空，子目录直访正常                                                                                                                                                                                                                                    | `resolveOhosRealHome` 优先 `currentUser`，其次首个非隐藏目录                                                                                                                                                                                                                                |
+| appspawn env 隔离                    | host 不继承 main env                                                                                                                                                                                                                                                   | 登录 shell 快照在 main/host 双入口各自应用；沙箱数据根补丁在每个子进程入口各自应用（见 impl-03）                                                                                                                                                                                            |
+| 用户目录 ELF 默认禁 exec             | debug_hap 域 MAC 拦截                                                                                                                                                                                                                                                  | `CUSTOM_SANDBOX`；保持本地 debug 签名                                                                                                                                                                                                                                                       |
+| 用户文件属主被虚拟化                 | `/storage/Users` 属主恒为 file_manager ≠ 应用 uid，chmod/chown 被忽略                                                                                                                                                                                                  | ssh/scp wrapper 统一加 `-F`（见 impl-03）                                                                                                                                                                                                                                                   |
+| 子进程视图由启动方式决定             | appspawn 域（main/GPU/终端 broker/agent Bash）：`/usr/bin` 是已填充的真实目录；nativespawn 域（Renderer/NodeService/Host）：`/usr/bin` 是 0411 空挂载；`hdc shell` 视图（uid 2000）：`/usr/bin` 不可列                                                                 | agent 用 `/bin` 或用户环境工具；shebang 由 exec shim 兜底                                                                                                                                                                                                                                   |
+| main 同步 `child_process` 会终止应用 | 同步 spawn/execFile 任一目标都 SIGABRT；异步 spawn 可用                                                                                                                                                                                                                | 同步路径禁用；异步仅限登录 shell 采集与终端 broker 两条登记路径                                                                                                                                                                                                                             |
+| `/tmp` 可写但跨进程共享              | 属主/组 expert(1076)、2770 sticky；应用 token 在 expert 组，实际可写，但不是应用沙箱                                                                                                                                                                                   | agent/终端 `TMPDIR=<el2 files>/.zcode/tmp`；不要硬编码 `/tmp`                                                                                                                                                                                                                               |
+| 未签名来源 ELF 副本被拦 exec         | 随包 zsh 副本一律 EACCES：缺 `.codesign` 段即被 BinSec `CheckSigned` 拦下                                                                                                                                                                                              | 终端直接使用系统 `/usr/bin/zsh`                                                                                                                                                                                                                                                             |
+| AF_UNIX 路径 bind 被拦截             | `/storage/Users` 上 `listen()` EPERM                                                                                                                                                                                                                                   | socket 落 el2 区，`ZCODE_OHOS_SOCKET_DIR` 下发                                                                                                                                                                                                                                              |
+| 管道执行合并 stderr→stdout           | agent Bash 失败时 `stderr` 为空、错误在 `stdout`                                                                                                                                                                                                                       | 依赖 stderr 的判定必须同时看 stdout                                                                                                                                                                                                                                                         |
+| bundle 树 ELF 无执行位               | 安装区 `libs/.../electron` 与 `libelectron.so` 是 0644，stdio MCP 全起不来。执行位是 exec 的**必要非充分**条件：0755 仍会被签名闸门拒（EACCES）                                                                                                                        | bootstrap 解析可执行 node（`ZCODE_OHOS_SPAWNABLE_NODE` → PATH）；随包原生 ELF 的可执行性由打包期自签解决（见 impl-01「打包期原生二进制自签」）                                                                                                                                              |
+| `~/` 恒指应用沙箱                    | agent 的 `HOME` 恒是沙箱 el2 base（host 侧自算），与全盘授权无关                                                                                                                                                                                                       | 提示词教判定配方（见 §6）                                                                                                                                                                                                                                                                   |
+| HarmonyOS 工程路径含中文             | DevEco 工具链限制（非平台/zcode 限制）：`devecocli create` 拒绝非 ASCII 路径（`Project path can only contain letters, digits, dots, underscores, hyphens or slashes (/)`），`hvigor` 报 `00306003 Invalid project path`（允许空格/括号/@，不允许中文；父目录同样受限） | 工作区可以含中文，但工程建在纯 ASCII 路径（如 `~/Documents/demo`）；Agent 遇到时先说明原因并建议换路径/重命名，不要静默切目录                                                                                                                                                               |
+| `Desktop` 读写 EPERM                 | 已授全盘权限也不行，Desktop 走独立受限权限                                                                                                                                                                                                                             | 另声明 `READ_WRITE_DESKTOP_DIRECTORY`（见本文「文件与目录权限」）                                                                                                                                                                                                                           |
+| 用户自装 CLT 的 node 不可执行        | `~/local/commandline-tools-*/node/bin/node` 未带有效 `.codesign` 段，execve 被 BinSec `CheckSigned` 拦下（`Permission denied` / 退出码 126），hvigorw/devecocli 构建报权限错；执行位只是必要条件，权限位齐备照样被拒                                                   | 工具链 ELF 的可执行性由按需原地自签解决：只读的 `selfsign --check` 作判据，判据不通过就在同目录临时文件上完成签名，再原子替换回真实文件（见 [impl-07](impl-07-设备通道与调试.md)「工具链 ELF 的按需原地自签」）；不 `chmod`、不改写用户其它文件；签名工具本身不可用时明确报错，不做其它自修 |
+
+#### `/usr/bin` 可见性按视图区分（真机实测）
+
+| 视图                                         | `/usr/bin`                             | `/usr/bin/env` | `/bin/sh`    |
+| -------------------------------------------- | -------------------------------------- | -------------- | ------------ |
+| agent Bash 与 broker 终端会话（appspawn 域） | 已填充的真实目录                       | 可执行         | 存在且可执行 |
+| 普通 `hdc shell` 视图（uid 2000）            | 不可列（readdir 报 Permission denied） | 不可执行       | 存在且可执行 |
+
+- 同一台设备上不同视图的结论不同；描述 `/usr/bin` 时必须带上视图，否则与实测冲突。
+- nativespawn 域（Renderer / NodeService / Host）的 `/usr/bin` 见下一节的 `/proc` 证据（0411 空挂载）。
+- exec shim（`native/ohos-exec-shim`）按缺失解释器改写 shebang，解释器存在时透明（见 [impl-03](impl-03-运行时与终端.md) §8）。
 
 #### nativespawn 视图（未解，需厂商）
 
@@ -111,16 +126,18 @@ libelectron 的 V8 为间接 Local ABI，而 `v8::Object::Get` 的 Smi 快路径
   `utilityProcess.fork` 的 `env` 也传不进去，入口必须在自己的模块体最早期调
   `ensureOhosSandboxDataRootEnv()`（`services/ohos/ohosDevDataRoot.ts`）。落点不在
   `/data/storage/el2/base/files` 下时用 `console.error` 告警，不静默、不抛异常打断启动。
-  真实 home 永不作数据根落点，全盘权限只决定能不能读它。
+  真实 home 永不作数据根落点；能不能读它由 `isOhosRealHomeReadable()` 判定。
 - 真实 home 另有标识：`ZCODE_OHOS_REAL_HOME` 标出它的位置，agent 需要读用户目录时按该路径拼全路径。
-- 全盘权限另有 `ZCODE_OHOS_FULL_DISK_ACCESS` 环境快照（见 [文件与目录权限](#文件与目录权限)）。
+- 文件访问面有两个互不等价的环境快照：`ZCODE_OHOS_USER_FILE_ACCESS`（用户目录读写是否真的生效，判据是真实 home 实际可读）与 `ZCODE_OHOS_FULL_DISK_ACCESS`（全盘增强开关是否开启）。
+- 这两个快照在 agent Bash 里必须可见：skill 教给 agent 的判定配方就是读这两个 env，取不到值就无从判断能不能读用户目录。两个键恒存在，未授权时取值是 `"0"`，不是空值。
+- 快照的取值来源是平台事实本身：全盘增强位读 ArkTS 写的授权桥文件 `<haps/zcode/files>/full-disk-access.json`，用户目录位读真实 home 的实际可读性。agent 侧由 spawn env 的构造处自取（`services/ohos/ohosFileAccessEnv.ts` → `services/zcode-agent/zcodeAgentProcessManager.ts`）：host 由 appspawn 拉起、不继承 main 的 env，main 侧的 env 快照不构成 agent 侧的取值来源。
 - 内置 skill `ohos-dev` / `ohos-guide` 里教了这套判定配方，访问用户文件一律用全路径。
 
 #### Desktop 即使有全盘权限也 EPERM
 
 - 实测环境：7.0.0.115(SP11C00E100R13P5) / API 26。`ZCODE_OHOS_FULL_DISK_ACCESS=1` 时家目录、Documents、Download、Music 都能写，**唯独 Desktop 报 EPERM**。
 - 排查结论：Desktop 与 Documents 的 DAC/ACL 完全一样（owner `20001006`、group `file_manager`、`drwxrws--x`），应用也已经在 `file_manager` 组里，所以不是权限位问题。续测确认 Desktop 走的是**独立的受限权限** `ohos.permission.READ_WRITE_DESKTOP_DIRECTORY`（user_grant / system_basic）。
-- 做法：`module.json5` 里同时声明全盘权限和 Desktop 专用权限，并写进 debug Profile 的 allowed-acls。缺 ACL 装机报 9568289，要用 `devecocli signature generate` 重新生成签名材料。
+- 做法：`module.json5` 里声明 `READ_WRITE_USER_FILE` 与 Desktop 专用权限，并写进 debug Profile 的 allowed-acls。缺 ACL 装机报 9568289，要用 `devecocli signature generate` 重新生成签名材料。
 - 结果：声明之后 Desktop 及其子目录读写恢复正常。
 
 ### 7 工具链行为
@@ -132,21 +149,28 @@ libelectron 的 V8 为间接 Local ABI，而 `v8::Object::Get` 的 Smi 快路径
 
 ## 文件与目录权限
 
-鸿蒙按目录授权，且两类目录的授予方式不同：**全盘权限**是 manual_settings，应用只能引导；**Desktop 权限**是 user_grant，由系统在访问时弹窗。应用对两者的处理也不同——全盘要主动引导，Desktop 保持代码无感。
+鸿蒙按目录授权，三类目录的授予方式各不相同：**用户目录权限**是 system_grant，装机即授、应用不引导；**全盘权限**是 manual_settings，应用只能引导；**Desktop 权限**是 user_grant，由系统在访问时弹窗。应用对三者的处理也不同——用户目录权限与 Desktop 都保持代码无感，只有全盘要主动引导。
 
 ### 1 权限模型
 
-| 权限                                           | 覆盖范围                                                           | 授予方式                                                                    |
-| ---------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| `ohos.permission.ACCESS_USER_FULL_DISK`        | Desktop 之外的用户目录（真实 home、Documents/Download 等公共目录） | `manual_settings`：系统设置面板；应用只做引导；未授权时走沙箱               |
-| `ohos.permission.READ_WRITE_DESKTOP_DIRECTORY` | 仅 Desktop                                                         | `user_grant`：声明后由系统按访问/首次启动弹窗确认；应用不在启动路径主动请求 |
+| 权限                                           | 覆盖范围                                                                   | 授予方式                                                                    |
+| ---------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `ohos.permission.READ_WRITE_USER_FILE`         | 用户目录（真实 home 及其下的 Documents/Download 等公共路径）；Desktop 除外 | `system_grant`：声明 + Profile ACL 即装机即授，用户零操作、无设置开关       |
+| `ohos.permission.ACCESS_USER_FULL_DISK`        | 用户公共路径免弹窗访问（可选增强）                                         | `manual_settings`：系统设置面板；应用只做引导；不开启不影响真实 home 可读性 |
+| `ohos.permission.READ_WRITE_DESKTOP_DIRECTORY` | 仅 Desktop                                                                 | `user_grant`：声明后由系统按访问/首次启动弹窗确认；应用不在启动路径主动请求 |
 
-`module.json5` 同时声明两项，Desktop 权限还需随签名 Profile 的 allowed-acls 下发（缺 ACL 安装报 9568289，见 [平台权限与系统约束](#平台权限与系统约束)）。Documents/Download 不单独声明目录权限，由全盘权限覆盖（实测可读写）。
+`module.json5` 同时声明三项；`READ_WRITE_USER_FILE` 与 Desktop 权限是受限权限，需随签名 Profile 的 allowed-acls 下发（缺 ACL 安装报 9568289，见 [平台权限与系统约束](#平台权限与系统约束)）。Documents/Download 不单独声明目录权限。
+
+三项权限互不包含：用户目录权限不覆盖 Desktop（实测 EPERM），全盘权限不替代用户目录权限，反之亦然。
 
 #### 平台事实
 
-- 用户目录工具链 exec 的解锁来自 `CUSTOM_SANDBOX`（system_grant，装机即授）；**全盘权限不参与用户目录 ELF exec**。rc 文件、用户工具目录、`~/.ssh/config` 的读取由 `ACCESS_USER_FULL_DISK` 覆盖（未授权时走沙箱）。
-- 核心功能（编辑器、agent、已授权工作区）不依赖全盘权限。全盘权限放行真实用户目录（home、Documents/Download 等公共目录）：数据根与 `HOME` 恒落应用沙箱（main 与 host 各自求值同一份补丁，host 侧自算），真实 home 只作只读输入源。未授权时读不到真实 home——不采集也不注入用户 shell 环境、`~/.ssh/config` 不可读、`~/.harmony` 读不到，并引导用户在系统设置手动开启。授权状态变化只推状态，不改变数据根，也不要求重启。
+- 用户目录工具链 exec 的解锁来自 `CUSTOM_SANDBOX`（system_grant，装机即授）；**全盘权限不参与用户目录 ELF exec**。rc 文件、用户工具目录、`~/.ssh/config` 的读取以真实 home 实际可读为准。
+- 核心功能（编辑器、agent、已授权工作区）不依赖任何目录权限。用户目录权限（`READ_WRITE_USER_FILE`，system_grant）随装机授予，覆盖真实 home 与 Documents/Download 等公共路径的读写：数据根与 `HOME` 恒落应用沙箱（main 与 host 各自求值同一份补丁，host 侧自算），真实 home 只作只读输入源。
+- **真实 home 可读性以 `isOhosRealHomeReadable()` 为唯一判据**（对真实 home 做 `accessSync(R_OK|X_OK)`），不等价于任何权限的 token：`READ_WRITE_USER_FILE` 是 system_grant，授权状态恒为已授权；`ACCESS_USER_FULL_DISK` 是 manual_settings，可能已授权而真实 home 仍读不到。判据只决定「能不能读」，不决定数据根落点。
+- 读不到真实 home 时：不采集也不注入用户 shell 环境、`~/.ssh/config` 不可读、`~/.harmony` 读不到；终端与 Agent 的其余能力不受影响。
+- **全盘权限是可选增强**：它只影响用户公共路径的访问是否免弹窗，不参与真实 home 可读性判定，也不是用户 PATH 采集或终端可用的前置条件。应用引导只说明用途与当前位置，不承诺「不开就用不了终端」。
+- 授权状态变化只推状态，不改变数据根，也不要求重启。
 - 启动即索要属于过度索取；应用内提示只出现在引导页与主页 toast。
 - Desktop 与 Documents 的 DAC/ACL 完全一样（owner `20001006`、group `file_manager`、`drwxrws--x`），但 Desktop 走独立的受限权限，已授全盘权限仍然 EPERM。声明 Desktop 权限后读写恢复正常（真机 7.0.0.115 / API 26 实证）。
 - 系统设置里的全盘权限开关在应用运行中可点，点击后直接进入生物识别确认，页面不提示「请关闭应用后修改」；开关对运行中进程是否立即生效未验证。`atm perm -c` 撤不掉这类权限，撤权只能走设置 UI。
@@ -155,10 +179,10 @@ libelectron 的 V8 为间接 Local ABI，而 `v8::Object::Get` 的 Smi 快路径
 ### 2 产品规则
 
 1. 启动与窗口创建路径不出现任何全盘权限相关界面，也不调用权限请求 API。权限状态变化只刷新状态，不弹模态。
-2. **一次性 toast**：首次进入主页面（判定＝App 挂载；登录页 WelcomeScreen 期间 App 不挂载，天然排除）且未授权时，在右下角展示一次应用内 toast：说明用途 +「去开启」按钮。**不自动消失**——只有用户点关闭（×）才消失；「去开启」后 toast 保留（状态由轮询回流）。**不设登录态门槛**——API Key 模式跳过登录后无 user 对象也要展示。展示即持久化标记（renderer localStorage），之后启动/会话只展示一次；「清除应用数据」后标记随 localStorage 重置。
-3. **引导页说明**：职业引导向导（OccupationOnboarding，设置 → 引导 可重开）末尾的「鸿蒙系统环境介绍」一步（仅 OHOS）说明全盘权限用途/不开启的影响 + 当前授权状态 +「跳转」按钮（触发同一授权链路，状态经轮询回流刷新）。导航规则：偏好页「跳过」进入鸿蒙页，跳过语义（偏好按未选择记录）保留到鸿蒙页「开始使用」；鸿蒙页作为末页**不显示跳过按钮**，只有「开始使用」。
+2. **一次性 toast**：首次进入主页面（判定＝App 挂载；登录页 WelcomeScreen 期间 App 不挂载，天然排除）且未授权时，在右下角展示一次应用内 toast：说明用途 +「去开启」按钮。文案只讲全盘权限的用途（公共路径免弹窗）与可选性质，不暗示不开就不能用终端或 Agent。**不自动消失**——只有用户点关闭（×）才消失；「去开启」后 toast 保留（状态由轮询回流）。**不设登录态门槛**——API Key 模式跳过登录后无 user 对象也要展示。展示即持久化标记（renderer localStorage），之后启动/会话只展示一次；「清除应用数据」后标记随 localStorage 重置。
+3. **引导页说明**：职业引导向导（OccupationOnboarding，设置 → 引导 可重开）末尾的「鸿蒙系统环境介绍」一步（仅 OHOS）并列展示两项状态——用户目录访问（按真实 home 实际可读判定）与全盘权限（可选增强，当前授权状态）——并说明全盘权限的用途与不开启的影响 +「跳转」按钮（触发同一授权链路，状态经轮询回流刷新）。导航规则：偏好页「跳过」进入鸿蒙页，跳过语义（偏好按未选择记录）保留到鸿蒙页「开始使用」；鸿蒙页作为末页**不显示跳过按钮**，只有「开始使用」。
 4. **Desktop 不做应用内提示**：没有独立卡片、按钮或权限桥。代码正常读写 Desktop，系统未授权时由系统弹窗处理（把 Desktop 下的目录作为工作区、终端 `cd` 到 Desktop 执行命令等）。用户也可以提前在系统设置里授予，应用不感知、不缓存该状态。
-5. **状态回流**：用户从系统设置返回应用（`onForeground`）时 ArkTS 重查并改写状态，renderer 经推送自动刷新（授权成功不额外弹提示）。PC 上窗口覆盖/切回不触发 ability 的 `onForeground`/`onBackground`，所以状态回流依赖 1s 轮询 `checkAccessTokenSync`（值变化才写桥文件）。
+5. **状态回流**：ArkTS 在 `onCreate` 与 `onWindowStageCreate` 就查一次 `checkAccessTokenSync` 并落桥文件（冷启动的落盘早于 main 启动引导的读取），`onForeground` 与 1s 轮询在值变化时重写；renderer 经推送自动刷新（授权成功不额外弹提示）。PC 上窗口覆盖/切回不触发 ability 的 `onForeground`/`onBackground`，所以状态回流依赖 1s 轮询 `checkAccessTokenSync`（值变化才写桥文件）。
 6. 点击「去开启」不乐观翻转任何 UI 状态；以系统真实授权状态为唯一事实。
 7. **授权/撤销变化只推状态**：授权状态变化时 main 把新的 `{supported, granted}` 推给 renderer，UI 刷新当前状态即可；不弹模态、不要求重启、不触发数据迁移。数据根恒落应用沙箱（[impl-03](impl-03-运行时与终端.md) §4），授权只决定「真实 home 读不读得到」。
 
@@ -166,13 +190,18 @@ libelectron 的 V8 为间接 Local ABI，而 `v8::Object::Get` 的 Smi 快路径
 
 ```text
 ArkTS EntryAbility（状态唯一采集者）
-  │ onWindowStageCreate / onForeground：checkAccessToken(ACCESS_USER_FULL_DISK)
+  │ onCreate / onWindowStageCreate / onForeground / 1s 轮询：
+  │   checkAccessToken(ACCESS_USER_FULL_DISK)
   │ 写桥文件 <haps/zcode/files>/full-disk-access.json { granted, updatedAt }
+  │ READ_WRITE_USER_FILE 是 system_grant：无用户开关，不轮询、不跳设置页
   ▼
 main desktopOhosFullDiskAccess.ts（桥文件读者 + fs.watch 推送）
   │ IPC：OhosFullDiskAccessStatus(invoke) / OhosFullDiskAccessChanged(send)
-  │ env：ZCODE_OHOS_FULL_DISK_ACCESS="1"/"0" 快照（启动注入，watch 回调刷新；
-  │      host/agent/Bash 经 spawn env 继承，让 agent 自知文件访问面）
+  │      状态 = {supported, granted(全盘增强), realHomeReadable(用户目录实际可读)}
+  │ env：ZCODE_OHOS_USER_FILE_ACCESS="1"/"0"（用户目录读写是否生效）
+  │      ZCODE_OHOS_FULL_DISK_ACCESS="1"/"0"（全盘增强是否开启）
+  │      main 侧：桥文件缺失时不写该键（未知 ≠ 未授权），watch 回调在桥文件出现后补写
+  │      agent 侧：每次工具子进程 spawn 现读桥文件（host 不继承 main env）
   │ 授权变化：只推状态，不迁移数据、不提示重启（impl-03 §4）
   ▼
 preload window.zcode → desktopPlatform（IPlatformService 可选方法）
@@ -186,6 +215,10 @@ packages/ui：OhosFullDiskAccessPrompt（一次性 toast）+ OccupationOnboardin
 ```
 
 - 桥文件路径约定与 window-theme 桥一致：main 侧写死 `/data/storage/el2/base/haps/zcode/files`（ArkTS `this.context.filesDir` 的模块级形态，见 [impl-05](impl-05-显示主题与性能.md)）。
+- **取值时机**：桥文件是授权状态的唯一投影，三个读取方各按自己的时机取值——main 启动引导读一次
+  （桥文件还没落盘时状态未知，不把「还没写」当成「未授权」写进 env，桥文件出现后由 watch 回调
+  补写）；agent 侧每次工具子进程 spawn 现读一次（会话级 env 快照会把「会话创建时还没落盘」
+  冻结成整场未授权）；UI 在显示该状态时重新查一次，不只依赖变更事件。
 - 「已展示标记」归 renderer（localStorage key `zcode:ohos-full-disk-prompt-shown:v1`）；「授权状态」唯一事实是系统授权，桥文件是它的投影。
 - 应用内不提供设置页开关；权限只能在系统设置中开启或关闭。
 - Desktop 权限**不进这条链路**：不建状态文件、不建请求通道。
@@ -198,8 +231,8 @@ packages/ui：OhosFullDiskAccessPrompt（一次性 toast）+ OccupationOnboardin
   - `OhosFullDiskAccessChanged`（main→renderer send）：桥文件 fs.watch 变更推送。
   - `OhosFullDiskAccessRequest`（send → void）：main 写请求文件。
 - `IPlatformService`（均为可选，仅 Desktop-OHOS 实现）：`getOhosFullDiskAccessStatus()`、`onOhosFullDiskAccessChanged(handler)`、`requestOhosFullDiskAccess()`。
-- 状态契约 `OhosFullDiskAccessStatus` 只有两个字段：`supported`（当前平台是否有这个入口）、`granted`（当前是否已授权）。授权变化不带任何需要重启或迁移的语义。
-- agent 侧暴露：`ZCODE_OHOS_FULL_DISK_ACCESS`（`shared/runtimeEnv.ts` 常量 `ZCODE_OHOS_FULL_DISK_ACCESS_ENV_KEY`）——main 启动时同步读桥文件注入，IPC watch 回调刷新 `process.env`。**快照语义**：运行中的子进程不热更，授权变更以新会话生效（agent 提示词与 `ohos-dev` skill 已教此语义与 `echo $HOME` 判定配方）。
+- 状态契约 `OhosFullDiskAccessStatus` 有三个字段：`supported`（当前平台是否有这个入口）、`granted`（全盘增强 `ACCESS_USER_FULL_DISK` 是否已开启）、`realHomeReadable`（真实 home 是否实际可读，即用户目录读写是否生效）。两个授权位互不等价；状态变化不带任何需要重启或迁移的语义。
+- agent 侧暴露两个快照：`ZCODE_OHOS_USER_FILE_ACCESS`（`shared/runtimeEnv.ts` 常量 `ZCODE_OHOS_USER_FILE_ACCESS_ENV_KEY`）= 用户目录读写是否生效（判据是真实 home 实际可读）；`ZCODE_OHOS_FULL_DISK_ACCESS`（常量 `ZCODE_OHOS_FULL_DISK_ACCESS_ENV_KEY`）= 全盘增强是否开启。main 侧在启动时注入、IPC watch 回调刷新 `process.env`；agent 侧的取值由 agent spawn env 的构造处按平台事实自取（`services/ohos/ohosFileAccessEnv.ts`），host 由 appspawn 拉起、不继承 main 的 env。**取值语义**：用户目录位是会话级快照（判据是真实 home 实际可读，运行期间不变）；全盘位在每次工具子进程 spawn 时现读桥文件——桥文件读不到就保留继承来的值（未知 ≠ 未授权）。agent 提示词与 `ohos-dev` skill 教的是 `echo $HOME` 判定配方。
 
 ### 5 验收
 
@@ -207,10 +240,15 @@ packages/ui：OhosFullDiskAccessPrompt（一次性 toast）+ OccupationOnboardin
 - toast 点「去开启」→ 出现系统「访问全盘文件」面板；开启后返回应用，状态自动刷新。
 - 首次进入时已完成授权：不弹 toast。
 - 登录页不弹（App 不挂载）；API Key 模式跳过登录进入主页要弹；退出登录再登录不重复弹（标记仍在）。
-- 引导页/主页只有全盘权限提示，没有 Desktop 专属提示；设置页不提供全盘权限开关。
+- 引导页/主页只有全盘权限与用户目录访问两项提示，没有 Desktop 专属提示；设置页不提供全盘权限开关。
 - 冷启动无权限弹窗；把 Desktop 下的目录作为工作区、或在终端 `cd` 到 Desktop 执行命令时，未授权场景由系统弹窗处理，应用代码不需要额外请求。
 - 应用运行期间在系统设置里开关全盘权限：状态自动刷新，不弹模态、不要求重启；`echo $HOME` 始终是应用沙箱 base。
-- Documents/Download 在只授予全盘权限时可读写。
+- 授予 `READ_WRITE_USER_FILE`（装机即授）时：真实 home 可读（`isOhosRealHomeReadable()` 为真）、用户 shell 环境被采集、`~/.ssh/config` 可读；与全盘权限开关状态无关。
+- agent Bash 里 `printenv ZCODE_OHOS_FULL_DISK_ACCESS` 与 `printenv ZCODE_OHOS_USER_FILE_ACCESS` 都取到值（`"1"` 或 `"0"`）：全盘增强位与系统授权开关一致，用户目录位与真实 home 可读性一致。
+- 未授予 `READ_WRITE_USER_FILE` 的包：真实 home 读不到，用户 PATH 不采集，终端与 Agent 的其余能力正常。
+- 只授予全盘权限、未授予用户目录权限：真实 home 仍读不到（两者不互相替代）。
+- Documents/Download 不单独声明目录权限：授予用户目录权限后可读写。
+- 用户目录权限对 Documents/Download 的覆盖与 Desktop 的行为以应用身份探针实测为准：shell uid 看不到 `/storage/Users`，探针必须在应用进程内执行。
 - 非 OHOS 平台：无 toast、无设置项、IPC 不产生。
 
 ## 凭据安全存储

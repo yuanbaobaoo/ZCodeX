@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { OHOS_BRIDGE_PATHS, OHOS_HAPS_FILES_DIR } from "../src/main/ohos/paths.js";
+import { resolveOhosFullDiskAccessStatePaths } from "@zcode/services/ohos-file-access";
 
 const repoRoot = join(import.meta.dirname, "../../..");
 const NODE_SIDE = join(repoRoot, "packages/zcode-cua/ohos-computer-use.js");
@@ -19,6 +20,11 @@ describe("OHOS 桥路径三方契约", () => {
     for (const [name, path] of Object.entries(OHOS_BRIDGE_PATHS)) {
       expect(path.startsWith(`${OHOS_HAPS_FILES_DIR}/`), `${name} 越出 haps 目录`).toBe(true);
     }
+  });
+
+  it("全盘授权桥文件：services 侧候选与 main 侧逐字一致（agent 快照与 main 读同一份事实）", () => {
+    const candidates = resolveOhosFullDiskAccessStatePaths("/data/storage/el2/base/files");
+    expect(candidates[0]).toBe(OHOS_BRIDGE_PATHS.fullDiskAccessState);
   });
 
   it("CUA 桥目录与 node 侧（CUA runtime）硬编码路径逐字一致", () => {

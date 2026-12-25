@@ -62,7 +62,7 @@ interface LoginSnapshotFile {
 // 显式基线：继承 process.env 会把 main 内部变量带进快照，并让 rc 的 PATH 演算在已污染的
 // PATH 上叠加。HOME 与 cwd 指向真实 home（只读输入源）——登录 rc 里的工具链初始化要求
 // cwd 对进程 uid 可读（cwd=/ 时 shellenv 类脚本会直接失败，真机实证，impl-03）；
-// 没有全盘权限时读不到真实 home，本次采集直接失败，快照保持上一份。
+// 读不到真实 home 时本次采集直接失败，快照保持上一份（判据见 isOhosRealHomeReadable）。
 function buildCaptureEnv(realHome: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     HOME: realHome,

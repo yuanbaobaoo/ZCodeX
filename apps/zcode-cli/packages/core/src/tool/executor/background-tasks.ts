@@ -651,6 +651,8 @@ export class BackgroundTaskTracker {
       lost: status === "lost",
       status: notificationStatus,
     });
+    // 失败原因随通知走：超时（后台无进展看门狗）、取消与输出上限都要让模型看到原因。
+    const errorMessage = result?.error?.message;
     return formatTaskNotification({
       description,
       outputFile: outputMetadata.outputFile,
@@ -659,6 +661,7 @@ export class BackgroundTaskTracker {
       taskId,
       taskType: "local_bash",
       toolUseId: toolCall.id,
+      ...(errorMessage ? { error: errorMessage } : {}),
     });
   }
 

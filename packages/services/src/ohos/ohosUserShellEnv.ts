@@ -36,6 +36,10 @@ import {
   resolveOhosRealHome,
 } from "./ohosDevDataRoot.js";
 import { ensureOhosSocketDir, ensureOhosTmpDir } from "./ohosTmpDir.js";
+import {
+  ensureOhosSignedToolchains,
+  type OhosToolchainSignEnsureResult,
+} from "./ohosSignedToolchain.js";
 
 const logger = createServiceLogger("ohos-host-env");
 
@@ -51,10 +55,14 @@ export const OHOS_SHELL_BASE_PATH =
 export { resolveOhosRealHome } from "./ohosDevDataRoot.js";
 
 /**
- * 真实 home 的可读判据：全盘权限未授予时应用连读都被拒（EPERM）。
+ * 真实 home 的可读判据（唯一判据）：对真实 home 做 accessSync(R_OK|X_OK)。
+ *
+ * 它不等价于任何权限的 token：用户目录权限 READ_WRITE_USER_FILE 是 system_grant
+ * （装机即授），全盘权限 ACCESS_USER_FULL_DISK 是可选增强——两者都不直接等于
+ * 「真实 home 读得到」。
  *
  * 判据只决定「能不能读」，不决定数据根落点——数据根恒在应用沙箱（impl-03 §4）。
- * 有权限时可读 ~/.ssh/config、采集登录 shell 环境；没权限时读不到，主流程照常。
+ * 读得到时可读 ~/.ssh/config、采集登录 shell 环境；读不到时主流程照常。
  */
 export function isOhosRealHomeReadable(realHome: string): boolean {
   try {
@@ -63,6 +71,17 @@ export function isOhosRealHomeReadable(realHome: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * 用户目录（真实 home、Documents/Download 等公共路径）读写是否真的生效。
+ *
+ * 判据是真实 home 实际可读，不是权限 token：用户目录权限 READ_WRITE_USER_FILE
+ * 随装机授予，全盘权限 ACCESS_USER_FULL_DISK 只是可选增强（impl-04）。
+ */
+export function isOhosUserFileAccessEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const realHome = resolveOhosRealHome(env);
+  return realHome ? isOhosRealHomeReadable(realHome) : false;
 }
 
 // 这些键由应用引导自身管理（数据根/身份/显示），不能被用户配置覆盖。
@@ -80,6 +99,8 @@ export const SHELL_EXPORT_SKIP_KEYS = new Set([
   "HDC_KEY_DIR",
   "ZCODE_RUNTIME_ENV",
   "ZCODE_OHOS_REAL_HOME",
+  // devecocli 的有效 HOME（真实 home 可读时是真实 home）：应用管理键，用户 rc 不能覆盖。
+  "ZCODE_OHOS_DEVECOCLI_HOME",
   "XDG_CONFIG_HOME",
   "XDG_CACHE_HOME",
   "LD_LIBRARY_PATH",
@@ -112,11 +133,11 @@ function buildSshWrapperScript(sandboxBase: string, realHome: string, tool: "ssh
   // 用户安装的 ssh 会自然出现在其中（impl-03）。
   const candidates = [`/usr/bin/${tool}`, `/bin/${tool}`];
   const selfBinDir = ohosSshWrapperBinDir(sandboxBase);
-  // ssh config 读真实 home（只读输入源）：没有全盘权限就读不到，wrapper 也不生成。
+  // ssh config 读真实 home（只读输入源）：读不到真实 home 就不生成 wrapper。
   const configPath = join(realHome, ".ssh", "config");
   return [
     "#!/bin/sh",
-    "# zcode-ohos 生成（可安全删除，下次启动重建）。存在的原因：",
+    "# ZCodeX 生成（可安全删除，下次启动重建）。存在的原因：",
     "# /storage/Users 属主被虚拟化层固定为 20001006，ssh 读默认路径 config 会因",
     "# 「属主!=进程uid」直接退出（Bad owner or permissions，chmod 也救不了）；",
     "# -F 显式指向同一文件可跳过校验。HiShell 侧靠 rc alias 做同样的事，但",
@@ -236,10 +257,21 @@ function ensureCopiedFile(mirrorPath: string, realPath: string): boolean {
 }
 
 // devecocli 用 <root>/node/bin/node 执行 hvigor/hvigorw 脚本，node 自身必须是镜像内的文件。
+// 包装脚本固定 exec 真实 CLT 的 node：不复制副本、不签名、不回落 PATH 上的 node。
+// 真实 CLT 的 node 不可执行时明确报错（候选路径 + 原因），修复责任交回用户。
 function buildDevecocliNodeWrapper(realNodePath: string): string {
   return [
     "#!/bin/sh",
-    "# zcode-ohos 生成（可安全删除，下次启动重建）：devecocli 只接受工具链根内的 node。",
+    "# ZCodeX 生成（可安全删除，下次启动重建）：devecocli 只接受工具链根内的 node。",
+    "# 固定 exec 真实 CLT 的 node：不复制副本、不签名、不回落 PATH 上的 node。",
+    `if [ ! -e "${realNodePath}" ]; then`,
+    `  echo "node runtime not found: ${realNodePath}" >&2`,
+    "  exit 127",
+    "fi",
+    `if [ ! -x "${realNodePath}" ]; then`,
+    `  echo "node runtime exists but is not executable: ${realNodePath} (missing executable permission)" >&2`,
+    "  exit 126",
+    "fi",
     `exec "${realNodePath}" "$@"`,
     "",
   ].join("\n");
@@ -248,7 +280,7 @@ function buildDevecocliNodeWrapper(realNodePath: string): string {
 function buildToolchainsHdcForwarder(hdcDirectPath: string): string {
   return [
     "#!/bin/sh",
-    "# zcode-ohos 生成（可安全删除，下次启动重建）：devecocli 的 hdc 调用转到随包 hdc-direct。",
+    "# ZCodeX 生成（可安全删除，下次启动重建）：devecocli 的 hdc 调用转到随包 hdc-direct。",
     `exec "${hdcDirectPath}" "$@"`,
     "",
   ].join("\n");
@@ -299,6 +331,8 @@ export function ensureOhosDevecocliCltMirror(
       ["openharmony"],
     );
     mirrorChildren(realSdk, mirrorSdk, (name) => name !== "toolchains", ["toolchains"]);
+    // toolchains：条目一律是指向真实 CLT 的符号链接。工具链 ELF 在真实 CLT 里原地自签，
+    // 符号链接始终指向真实文件，签名即时生效，重建镜像不需要重签。
     mirrorChildren(realToolchains, mirrorToolchains, (name) => name !== "hdc", ["hdc"]);
     for (const entry of DEVECOCLI_MIRROR_ENTRIES) {
       const mirrorDir = join(root, entry.dir);
@@ -312,6 +346,7 @@ export function ensureOhosDevecocliCltMirror(
         [entry.checkedFile],
       );
     }
+    // node 包装脚本固定 exec 真实 CLT 的 node：不复制副本、不签名、不回落 PATH 上的 node。
     const nodeReady = ensureWrapperScript(
       join(root, "node", "bin", "node"),
       buildDevecocliNodeWrapper(realNodeBin),
@@ -340,17 +375,32 @@ export function ensureOhosDevecocliCltMirror(
 }
 
 /**
+ * devecocli 进程要注入的 HOME：真实 home 可读时是真实 home，读不到时不注入——
+ * devecocli 沿用进程 HOME。唯一判据是 `isOhosRealHomeReadable`（impl-07「devecocli 的 HOME」）。
+ */
+export function resolveOhosDevecocliHome(realHome: string | undefined): string | undefined {
+  return realHome && isOhosRealHomeReadable(realHome) ? realHome : undefined;
+}
+
+/**
  * `devecocli` 分发启动器：CLT 变量指向镜像根，devecocli 内部的 hdc 落到随包客户端。
  * `ZCODE_OHOS_DEVECOCLI_REAL_CLT=1` 时不覆盖，直接用用户原环境（排障用）。
+ *
+ * `realHome` 是真实 home：可读时启动器把 HOME 指向它，读不到时不注入 HOME
+ * （判据见 `resolveOhosDevecocliHome`）。HOME 的设置排在排障分支之前，两条路径的
+ * HOME 语义一致（impl-07「devecocli 的 HOME」）。
  */
 export function ensureOhosDevecocliLauncher(
   sandboxBase: string,
   mirrorRoot: string,
+  realHome?: string,
 ): string | undefined {
   const binDir = ohosSshWrapperBinDir(sandboxBase);
+  const home = resolveOhosDevecocliHome(realHome);
+  const homeLines = home ? [`HOME=${shellQuote(home)}`, "export HOME"] : [];
   const script = [
     "#!/bin/sh",
-    "# zcode-ohos 生成（可安全删除，下次启动重建）。",
+    "# ZCodeX 生成（可安全删除，下次启动重建）。",
     "# devecocli 只从 CLT 变量推导 hdc；两个变量都指向镜像根，构建、签名与设备命令都落在",
     "# 真实 CLT 的目录树上（impl-07）。",
     `SELF_DIR="${binDir}"`,
@@ -361,6 +411,7 @@ export function ensureOhosDevecocliLauncher(
     '  if [ -x "$d/devecocli" ]; then REAL="$d/devecocli"; break; fi',
     "done",
     'if [ -z "$REAL" ]; then echo "devecocli: not found in PATH" >&2; exit 127; fi',
+    ...homeLines,
     'if [ "${ZCODE_OHOS_DEVECOCLI_REAL_CLT:-}" = "1" ]; then exec "$REAL" "$@"; fi',
     `COMMAND_LINE_TOOL_PATH="${mirrorRoot}"`,
     `DEVECO_CLI_CLT_PATH="${mirrorRoot}"`,
@@ -373,7 +424,52 @@ export function ensureOhosDevecocliLauncher(
   } catch {
     return undefined;
   }
+  removeLegacyOhosSelfSignRepair(binDir);
   return ensureWrapperScript(join(binDir, "devecocli"), script) ? binDir : undefined;
+}
+
+/**
+ * 工具链 ELF 的按需原地自签（impl-07「工具链 ELF 的按需原地自签」）。
+ *
+ * 懒执行：首次真正要用 devecocli/CLT 之前调用，不在 host 启动关键路径上。
+ * 失败一律 fail-open：只记日志，不阻断调用方。
+ */
+export async function prepareOhosToolchainSigning(
+  options: {
+    /** 应用沙箱（状态文件的落点）。 */
+    sandboxBase?: string;
+    /** 真实 home：selfsign 的解析位置。 */
+    realHome?: string;
+    /** 真实 CLT 根；缺省从进程环境解析。 */
+    realCltRoot?: string | undefined;
+    /** 日志。 */
+    log?: (message: string) => void;
+  } = {},
+): Promise<OhosToolchainSignEnsureResult | undefined> {
+  if (!isOhosRuntime()) return undefined;
+  const sandboxBase = options.sandboxBase ?? OHOS_SANDBOX_FILES;
+  const realCltRoot = options.realCltRoot ?? resolveCommandLineToolPath(process.env);
+  if (!realCltRoot) return undefined;
+  const realHome = options.realHome ?? resolveOhosRealHome();
+  const statePath = join(sandboxBase, ".zcode", "bridge", "toolchain-sign-state.json");
+  try {
+    const result = await ensureOhosSignedToolchains({
+      realCltRoot,
+      ...(realHome ? { realHome } : {}),
+      statePath,
+      ...(options.log ? { log: options.log } : {}),
+    });
+    for (const failure of result.failures) {
+      logger.warn(undefined, `工具链 ELF 自签未完成：${failure.path}（${failure.reason}）`);
+    }
+    return result;
+  } catch (error) {
+    logger.warn(
+      undefined,
+      `工具链 ELF 自签准备跳过：${error instanceof Error ? error.message : String(error)}`,
+    );
+    return undefined;
+  }
 }
 
 /**
@@ -427,7 +523,7 @@ function migrateLegacyHdcStateDir(realHome: string, keyDir: string): void {
 function buildHdcDirectLauncherScript(keyDir: string): string {
   return [
     "#!/bin/sh",
-    "# zcode-ohos 生成（可安全删除，下次启动重建）。",
+    "# ZCodeX 生成（可安全删除，下次启动重建）。",
     "# 随包 hdc-direct：TCP 直连设备 hdcd，不依赖本地 hdc server、CLT 或用户 PATH 里的 hdc。",
     "# hdc-direct 状态（密钥/设备记录）收在应用数据目录，不写 ~/.harmony。",
     `HDC_KEY_DIR=${shellQuote(keyDir)}`,
@@ -450,7 +546,7 @@ function buildHdcDirectLauncherScript(keyDir: string): string {
 function buildHdcLauncherScript(keyDir: string, hdcDirectPath: string): string {
   return [
     "#!/bin/sh",
-    "# zcode-ohos 生成（可安全删除，下次启动重建）。",
+    "# ZCodeX 生成（可安全删除，下次启动重建）。",
     "# zcode 自身子进程按 PATH 解析 hdc 时统一走随包 hdc-direct；用户自己的 shell 不经过这里。",
     `HDC_KEY_DIR=${shellQuote(keyDir)}`,
     "export HDC_KEY_DIR",
@@ -486,15 +582,33 @@ export function ensureOhosHdcDirectLauncher(
   return binDir;
 }
 
-const GENERATED_SCRIPT_MARKER = "zcode-ohos 生成";
+// 应用生成的启动器在首行带这个标记。识别端同时接受两种生成标记：
+// 设备上残留的启动器因此仍会被清理，不会一直占着 PATH 前置目录。
+const GENERATED_SCRIPT_MARKER = "ZCodeX 生成";
+const LEGACY_GENERATED_SCRIPT_MARKERS: readonly string[] = ["zcode-ohos 生成"];
+
+function isGeneratedScript(content: string): boolean {
+  return [GENERATED_SCRIPT_MARKER, ...LEGACY_GENERATED_SCRIPT_MARKERS].some((marker) =>
+    content.includes(marker),
+  );
+}
 
 function removeGeneratedScript(path: string): void {
   try {
-    if (!readFileSync(path, "utf8").includes(GENERATED_SCRIPT_MARKER)) return;
+    if (!isGeneratedScript(readFileSync(path, "utf8"))) return;
     unlinkSync(path);
   } catch {
     // 不存在或不可读：无需清理
   }
+}
+
+/**
+ * 桥目录里的自修脚本：按名字清理。
+ *
+ * 它是应用自产的产物（与生成标记无关），留着会让用户以为应用还在改用户环境的文件。
+ */
+function removeLegacyOhosSelfSignRepair(binDir: string): void {
+  rmSync(join(binDir, "devecocli-selfsign-repair"), { force: true });
 }
 
 /** 关闭随包桥时清掉应用生成的入口，hdc 回落到用户环境的客户端（impl-07）。 */
@@ -503,6 +617,7 @@ function removeOhosHdcBridgeArtifacts(sandboxBase: string): void {
   for (const name of ["hdc", "hdc-direct", "devecocli"] as const) {
     removeGeneratedScript(join(binDir, name));
   }
+  removeLegacyOhosSelfSignRepair(binDir);
   rmSync(ohosDevecocliCltMirrorDir(sandboxBase), { recursive: true, force: true });
 }
 
@@ -542,7 +657,7 @@ export function ensureOhosSshWrappers(
   try {
     accessSync(join(realHome, ".ssh", "config"), constants.R_OK);
   } catch {
-    return undefined; // 无用户 ssh 配置 / 无全盘权限：不生成，避免掩盖「未配置」
+    return undefined; // 无用户 ssh 配置 / 真实 home 读不到：不生成，避免掩盖「未配置」
   }
   const binDir = ohosSshWrapperBinDir(sandboxBase);
   try {
@@ -572,7 +687,7 @@ export function resolveOhosTerminalShell(): string | null {
 }
 
 export interface OhosUserShellEnvResult {
-  /** 真实 home（只读输入源）：有全盘权限时可读，读不到时为 undefined。 */
+  /** 真实 home（只读输入源）：可读时给出，读不到时为 undefined。 */
   realHome?: string;
   pathTouched: boolean;
   appliedVars: string[];
@@ -588,6 +703,16 @@ export function applyOhosUserShellEnvToProcessEnv(
   sandboxBase: string = OHOS_SANDBOX_FILES,
 ): OhosUserShellEnvResult {
   const realHome = resolveOhosRealHome();
+  // devecocli 的 HOME（impl-07「devecocli 的 HOME」）：真实 home 可读时是真实 home，读不到时
+  // 不注入——devecocli 沿用进程 HOME。判据只有 isOhosRealHomeReadable 一条。
+  const devecocliRealHome = resolveOhosDevecocliHome(realHome);
+  // 有效 HOME 下发给子进程：签名材料目录按它解析（impl-01「签名」），不按应用沙箱的 HOME 找。
+  const devecocliHome = devecocliRealHome ?? process.env.HOME?.trim();
+  if (devecocliHome) {
+    process.env.ZCODE_OHOS_DEVECOCLI_HOME = devecocliHome;
+  } else {
+    delete process.env.ZCODE_OHOS_DEVECOCLI_HOME;
+  }
 
   const snapshotApplied = applyOhosLoginShellSnapshotToProcessEnv(sandboxBase, log);
   const hasSnapshotPath = snapshotApplied.includes("PATH");
@@ -600,15 +725,15 @@ export function applyOhosUserShellEnvToProcessEnv(
     ? ensureOhosHdcDirectLauncher(sandboxBase, realHome)
     : undefined;
   if (hdcBinDir) {
+    // 桥目录里的自修脚本按名字清理，与镜像是否建得起来无关。
+    removeLegacyOhosSelfSignRepair(hdcBinDir);
     // 子进程（agent/Bash/MCP）即使绕过启动器直接调随包 hdc-direct，也落在应用数据目录。
     process.env.HDC_KEY_DIR = ohosHdcKeyDir(sandboxBase);
+    const realCltRoot = resolveCommandLineToolPath(process.env);
     // 镜像 CLT 根跟随真实 CLT 重建，只把 toolchains/hdc 换成随包客户端；真实 CLT 不完整时不生成。
-    const mirrorRoot = ensureOhosDevecocliCltMirror(
-      sandboxBase,
-      resolveCommandLineToolPath(process.env),
-    );
+    const mirrorRoot = ensureOhosDevecocliCltMirror(sandboxBase, realCltRoot);
     if (mirrorRoot) {
-      ensureOhosDevecocliLauncher(sandboxBase, mirrorRoot);
+      ensureOhosDevecocliLauncher(sandboxBase, mirrorRoot, realHome);
     } else {
       // 镜像根建不出来（真实 CLT 缺被校验文件、不可读，或桥目录不可写）：清掉应用生成的
       // 启动器与上一次留下的镜像根，devecocli 回落用户原环境。只删带生成标记的脚本，

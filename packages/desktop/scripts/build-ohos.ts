@@ -23,6 +23,11 @@ import { runDesktopProductionBuild } from "./run-production-build.mjs";
 import { applyDevWindowTitle, writeDevIdentityMarker } from "./ohos-dev-identity.ts";
 import { applyOhosDotEnv } from "./ohos-env.ts";
 import { requireCommandLineTools } from "./ohos-clt.ts";
+import {
+  assertSignedBytesUnchanged,
+  createBinarySignToolRunner,
+  signNativeElfFiles,
+} from "./ohos-binary-sign.ts";
 
 // 工具链变量（DEVECO_CLI_CLT_PATH 等）可来自仓库根 .env/.env.local，真实环境变量优先；
 // 必须在 CLT 根解析之前应用（bundle-ohos.ts 派发时会带上已应用的变量，此处兜底独立执行）。
@@ -475,6 +480,40 @@ function stageRuntimeResources() {
   if (missingTools.length > 0) {
     throw new Error(`bundled tools missing: ${missingTools.join(", ")}`);
   }
+
+  // 随包原生 ELF 自签（spec 01）：OHOS 的 execve 闸门是二进制签名（.codesign / BinSec
+  // CheckSigned），不是执行位。签在 stageTools 之后：此时拷进 resfile 的字节就是最终字节，
+  // 自签是这些字节的最后一步变换；后续 assembleHap / HAP 签名都只搬运条目，不改写内容。
+  signStagedNativeTools();
+}
+
+/** 给 resfile 里 staged 的随包原生 ELF 自签；CLT / java / jar 缺失直接失败。 */
+function signStagedNativeTools(): void {
+  let cltRoot: string;
+  try {
+    cltRoot = requireCommandLineTools().root;
+  } catch (error) {
+    throw new Error(
+      `随包原生 ELF 自签需要 command-line-tools（binary-sign-tool.jar 所在处）：${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+  const runTool = createBinarySignToolRunner({ cltRoot });
+  const summary = signNativeElfFiles({
+    root: join(resResourcesDir, "tools"),
+    runTool,
+    log: (message) => log("sign", message),
+  });
+  if (summary.signed.length === 0 && summary.skipped.length === 0) {
+    throw new Error("resfile 里没有找到随包原生 ELF（tools/ 目录为空），自签步骤无法确认产物。");
+  }
+  // 自签必须是这些 ELF 的最后一步变换：复核摘要，字节被动过就说明后面还有写入。
+  assertSignedBytesUnchanged(summary.signed);
+  log(
+    "sign",
+    `随包原生 ELF 自签完成：已签 ${summary.signed.length} 个，跳过 ${summary.skipped.length} 个`,
+  );
 }
 
 async function main() {

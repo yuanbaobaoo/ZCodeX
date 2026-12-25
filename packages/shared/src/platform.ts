@@ -838,15 +838,22 @@ export type CuaOsSupport =
   | { kind: "not-applicable" };
 
 /**
- * OHOS「访问全盘文件」授权状态（impl-04）。
+ * OHOS 文件访问状态（impl-04）。
  * supported=false 表示当前平台没有这个入口（非 Desktop-OHOS），UI 不出现相关控件。
  *
- * 状态只描述「当前是否已授权」：数据根恒落应用沙箱，授权变化不改变数据根，也不要求重启
+ * 两个授权位互不等价：
+ * - granted：全盘增强 ACCESS_USER_FULL_DISK（manual_settings）——用户公共路径免弹窗访问。
+ * - realHomeReadable：用户目录（真实 home、Documents/Download 等公共路径）读写是否真的生效。
+ *   用户目录权限 READ_WRITE_USER_FILE 是 system_grant（装机即授），不产生用户开关，
+ *   生效与否以真实 home 实际可读为准（isOhosRealHomeReadable），不等价于全盘权限。
+ *
+ * 状态只描述「当前是什么」：数据根恒落应用沙箱，状态变化不改变数据根，也不要求重启
  * （impl-03 §4）。
  */
 export interface OhosFullDiskAccessStatus {
   supported: boolean;
   granted: boolean;
+  realHomeReadable: boolean;
 }
 
 /**

@@ -196,11 +196,12 @@ export class NodeExecutionAdapterResults extends NodeExecutionAdapterBase {
     cancelled: boolean,
     outputLimitExceeded = false,
     timeoutMs = DEFAULT_TIMEOUT_MS,
+    timeoutMessage?: string,
   ): ExecutionFailure | undefined {
     if (timedOut) {
       return {
         type: "timeout",
-        message: `Command timed out after ${formatTimeoutDuration(timeoutMs)}`,
+        message: timeoutMessage ?? `Command timed out after ${formatTimeoutDuration(timeoutMs)}`,
       };
     }
     if (cancelled) {

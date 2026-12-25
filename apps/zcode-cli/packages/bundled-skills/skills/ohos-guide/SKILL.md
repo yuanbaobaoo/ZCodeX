@@ -18,11 +18,14 @@ HarmonyOS 是华为的分布式操作系统；PC 版沿用应用沙箱和权限�
   `~` 通常指向这里；Documents、Downloads、Desktop 都在它下面。
 - 应用私有目录在 `/data/storage/...`，属于应用自己，普通用户不用碰。
 - 应用数据在 `~/.zcode`（正式包）或 `~/.zcode-dev`（开发包）：配置、会话库、日志、临时目录都在里面。
-- 「访问全盘文件」是手动权限：系统设置 → 应用 → ZCode → 权限。开启后才能读写未授权目录；
-  切换权限前要先停止应用（系统要求）。没有该权限时，把要处理的文件放到 Documents / Download。
+- 用户目录（home、Documents / Download）的读写由 `ohos.permission.READ_WRITE_USER_FILE` 覆盖：
+  随应用安装授予，没有开关，不需要手动开启。
+- 「访问全盘文件」是手动权限（`ohos.permission.ACCESS_USER_FULL_DISK`，系统设置 → 应用 → ZCode →
+  权限），它是可选增强：开启后公共目录访问免弹窗，不开启终端与 Agent 照常可用。切换权限前要先
+  停止应用（系统要求）。
 - `Desktop` 需要单独的「Desktop 目录」权限（`ohos.permission.READ_WRITE_DESKTOP_DIRECTORY`，
-  设置 → 应用 → ZCode → 权限）：已授予时可以正常读写；未授予时即使开了「访问全盘文件」也会
-  EPERM，这时再换到 `~/Documents`。
+  设置 → 应用 → ZCode → 权限）：已授予时可以正常读写；未授予时即使开了「访问全盘文件」与用户目录
+  权限也会 EPERM，这时再换到 `~/Documents`。
 
 ## 2. 终端
 
@@ -91,6 +94,6 @@ brew doctor                   # 自检
 | ------------------------- | -------------------------------------------------------------------------- |
 | 命令找不到                | `echo $PATH` 看有没有 `~/.harmonybrew/bin`；改 `.zshrc` 后重启 ZCode       |
 | `brew` 安装慢或看起来卡住 | 换网络；无 PTY 时进度条不刷新属正常，换 HiShell 观察                       |
-| Permission denied         | 目录未授权：开「访问全盘文件」或换 Documents；可执行文件补 `chmod +x`      |
+| Permission denied         | 目录未授权：Desktop 开「Desktop 目录」权限，其余目录开「访问全盘文件」；可执行文件被拦是签名闸门（`.codesign` 缺失或无效）：按 `ohos-dev` §5.1 的判据判定，ZCodeX 会按需原地签真实工具链 ELF（只读判据 → 同目录临时文件签名 → 原子替换）；不要自行 `chmod`、签用户文件或复制副本；ZCodeX 侧也失败就报错，并给出可在 HiShell 直接执行的构建/签名/装机命令序列（无需改动用户文件，见 `ohos-dev` §5.3） |
 | 全屏程序花屏、按键错乱    | 无 PTY，换 HiShell                                                         |
 | 装了工具仍不可用          | 确认 arm64 架构与依赖；跑 `brew doctor`；看命令是否在 `~/.harmonybrew/bin` |
