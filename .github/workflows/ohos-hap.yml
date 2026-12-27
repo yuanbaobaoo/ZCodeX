@@ -184,8 +184,19 @@ jobs:
           grep -n 'name: "release"' packages/desktop/ohos/build-profile.json5
 
       # 产物是 installer 模式的签名 .app（manifest.json + Contents/zcode/*.hap）。
+      # 失败时把日志尾部写成 ::error:: 注解，未登录也能通过 check-run annotations API 看到原因。
       - name: Build signed OHOS .app
-        run: pnpm ohos:release -- --signing "$OHOS_SIGNING_GROUP"
+        run: |
+          set -o pipefail
+          pnpm ohos:release -- --signing "$OHOS_SIGNING_GROUP" 2>&1 | tee release-build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "ohos:release failed (exit $status); last log lines:"
+            tail -n 40 release-build.log | while IFS= read -r line; do
+              printf '::error::%s\n' "${line//%/%25}"
+            done
+            exit "$status"
+          fi
         env:
           # 版本来自 package.json；ZCODE_ENV 默认 production（release 自带），这里只留自动更新开关。
           ZCODE_AUTO_UPDATE: "1"
