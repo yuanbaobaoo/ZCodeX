@@ -216,18 +216,13 @@ jobs:
           ls -la packages/desktop/dist
 
       # GitHub Release 不允许 .app 扩展名的资产（name has a file extension that is not allowed），
-      # 把签名 .app 原样装进 .app.zip（STORE）发布；解压得到同名 .app。
+      # 把签名 .app 装进同名 .app.tar.gz 发布；解压得到同名 .app。
       - name: Wrap signed OHOS .app for release
         run: |
           set -euo pipefail
           cd packages/desktop/dist
           ARTIFACT="$(cat artifact-name.txt)"
-          python3 - "$ARTIFACT" <<'PY'
-          import sys, zipfile
-          name = sys.argv[1]
-          with zipfile.ZipFile(f"{name}.zip", "w", zipfile.ZIP_STORED) as archive:
-              archive.write(name, name)
-          PY
+          tar -czf "${ARTIFACT}.tar.gz" "$ARTIFACT"
           ls -la
 
       # 随包原生 ELF 的自签断言：HAP 内 resources/resfile/resources/tools/** 的每个 ELF 要么
@@ -256,18 +251,18 @@ jobs:
           ls -la
           ARTIFACT="$(cat artifact-name.txt)"
           UNSIGNED_NAME="${ARTIFACT%.app}-unsigned.hap"
-          APP_ZIP="${ARTIFACT}.zip"
+          APP_ARCHIVE="${ARTIFACT}.tar.gz"
           case "$ARTIFACT" in
             *.app) ;;
             *) echo "::error::artifact-name.txt 不是 .app 产物：$ARTIFACT"; exit 1 ;;
           esac
-          for file in "$APP_ZIP" "$UNSIGNED_NAME"; do
+          for file in "$APP_ARCHIVE" "$UNSIGNED_NAME"; do
             if [ ! -f "$file" ]; then
               echo "::error::dist 未找到产物 $file，实际内容: $(ls . | tr '\n' ' ' | cut -c1-200)"
               exit 1
             fi
           done
-          sha256sum "$APP_ZIP" "$UNSIGNED_NAME" > sha256.txt
+          sha256sum "$APP_ARCHIVE" "$UNSIGNED_NAME" > sha256.txt
           cat sha256.txt
 
       - name: Upload artifact
@@ -275,13 +270,13 @@ jobs:
         with:
           name: ohos-app-signed
           path: |
-            packages/desktop/dist/ZCode-*-ohos-arm64.app.zip
+            packages/desktop/dist/ZCode-*-ohos-arm64.app.tar.gz
             packages/desktop/dist/ZCode-*-ohos-arm64-unsigned.hap
             packages/desktop/dist/sha256.txt
           retention-days: 14
 
       # 版本无关的 latest 别名资产：README 的
-      # releases/latest/download/ZCode-latest-ohos-arm64.app.zip 与
+      # releases/latest/download/ZCode-latest-ohos-arm64.app.tar.gz 与
       # releases/latest/download/ZCode-latest-ohos-arm64-unsigned.hap 直链始终可下载。
       - name: Prepare latest alias artifact
         if: startsWith(github.ref, 'refs/tags/')
@@ -290,8 +285,8 @@ jobs:
           cd packages/desktop/dist
           ARTIFACT="$(cat artifact-name.txt)"
           UNSIGNED_NAME="${ARTIFACT%.app}-unsigned.hap"
-          cp "${ARTIFACT}.zip" ZCode-latest-ohos-arm64.app.zip
-          sha256sum ZCode-latest-ohos-arm64.app.zip >> sha256.txt
+          cp "${ARTIFACT}.tar.gz" ZCode-latest-ohos-arm64.app.tar.gz
+          sha256sum ZCode-latest-ohos-arm64.app.tar.gz >> sha256.txt
           cp "$UNSIGNED_NAME" ZCode-latest-ohos-arm64-unsigned.hap
           sha256sum ZCode-latest-ohos-arm64-unsigned.hap >> sha256.txt
 
@@ -323,7 +318,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            packages/desktop/dist/ZCode-*-ohos-arm64.app.zip
+            packages/desktop/dist/ZCode-*-ohos-arm64.app.tar.gz
             packages/desktop/dist/ZCode-*-ohos-arm64-unsigned.hap
             packages/desktop/dist/sha256.txt
           body_path: release-body.md

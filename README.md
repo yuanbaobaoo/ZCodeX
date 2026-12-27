@@ -69,17 +69,26 @@ pnpm ohos:release            # 正式发布（固定 production）：默认 rele
 
 ## 下载
 
-| 内容                                         | 链接                                                                                                                                              |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 签名 `.app`（`latest` 别名，`.zip` 内为 `.app`） | [ZCode-latest-ohos-arm64.app.zip](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64.app.zip)                 |
-| 未签名 HAP（`latest` 别名）                  | [ZCode-latest-ohos-arm64-unsigned.hap](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64-unsigned.hap)       |
-| 历史版本 / 校验文件                          | [Releases](https://github.com/yuanbaobaoo/ZCodeX/releases)（推 `v<versionName>` tag，CI 自动构建发布，附 sha256）                                 |
+| 内容                                             | 链接                                                                                                                                                    |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 签名 `.app`（`latest` 别名，`.tar.gz` 内为 `.app`） | [ZCode-latest-ohos-arm64.app.tar.gz](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64.app.tar.gz)                 |
+| 未签名 HAP（`latest` 别名）                      | [ZCode-latest-ohos-arm64-unsigned.hap](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64-unsigned.hap)             |
+| 历史版本 / 校验文件                              | [Releases](https://github.com/yuanbaobaoo/ZCodeX/releases)（推 `v<versionName>` tag，CI 自动构建发布，附 sha256）                                       |
 
 Release 资产由 `ohos-hap.yml` 产出：installer 形态的签名 `.app`（`manifest.json` + `Contents/zcode/*.hap`）
 与未签名 HAP，加 `sha256.txt`；CI 用仓库的 `release` 签名组做 HAP 级与 app 级签名。GitHub Release
-不接受 `.app` 扩展名的资产，签名 `.app` 以同名 `.app.zip` 发布（解压得到 `.app`，再用系统应用安装器安装）。
-装机前确认签名 Profile 的 `allowed-acls` 覆盖应用申请的
-受限权限，缺哪条装机报 9568289，见[自行签名安装](#自行签名安装权限提示)。
+不接受 `.app` 扩展名的资产，签名 `.app` 以同名 `.app.tar.gz` 发布，下载后解压得到 `.app`。
+装机前确认签名 Profile 的 `allowed-acls` 覆盖应用申请的受限权限，缺哪条装机报 9568289，
+见[自行签名安装](#自行签名安装权限提示)。
+
+### 安装签名 `.app`
+
+1. 解压下载的 `.app.tar.gz`（例如 `tar -xzf ZCode-latest-ohos-arm64.app.tar.gz`），得到同名的 `.app` 文件（`.app` 本身是单个安装包文件）。
+2. 首次安装前，在设备「设置 → 隐私和安全 → 高级」中打开「允许来自非应用市场的应用」。
+3. 把 `.app` 放到设备的「下载」目录：可在设备上用文件管理器移动；从电脑用 `hdc file send` 推送时写物理路径 `/storage/media/100/local/files/Docs/Download/`。
+4. 在设备上打开「文件管理 → 下载」，双击该 `.app`。
+5. 系统「应用安装器」完成查验后，勾选风险提示并点「继续安装」，输入设备锁屏密码，等待「安装成功」。
+6. 再次安装同版本或更高版本是原地升级，保留应用数据、登录态与已授权限。`.app` 不能用 `hdc install` 安装（报 9568446）。
 
 ## 环境准备
 
@@ -137,8 +146,7 @@ pnpm ohos:release                                       # 正式发布：签名 
   [impl-01](specs/ohos-port/impl/impl-01-构建与打包.md)「设备类型与本地安装」）。
 - 安装：dev 包 `pnpm ohos:sign` 后 `hdc install -r <signed hap>`（Windows 宿主的手动序列见
   [impl-01](specs/ohos-port/impl/impl-01-构建与打包.md)「签名」）；正式 `.app` 不走 `hdc install`——
-  用户把 `.app` 放进 Downloads，在系统应用安装器里装机，流程见
-  [impl-01](specs/ohos-port/impl/impl-01-构建与打包.md)「设备类型与本地安装」；或者推 `v<versionName>` tag 交给 CI 出签名 `.app` 发 Release
+  用户把 `.app` 放进 Downloads，在系统应用安装器里装机，步骤见[安装签名 `.app`](#安装签名-app)；或者推 `v<versionName>` tag 交给 CI 出签名 `.app` 发 Release
   （CI 从 `package.json` 读版本）。
 
 ## 开发部署到鸿蒙 PC
