@@ -1,6 +1,6 @@
 # ZCode HarmonyOS 移植（规格目录）
 
-把 ZCode 桌面端**源码级移植**到 HarmonyOS PC（aarch64，应用 `io.github.yuanbaobaoo.zcodex`）。上游基线 **v4.2.0**，运行时为华为 OHOS Electron v40.0.1（Chromium 144）；真机基准 HUAWEI MateBook Pro HAD-W32 / HarmonyOS 7.0.0.111 / API 26 / 3120×2080。
+把 ZCode 桌面端**源码级移植**到 HarmonyOS PC（aarch64，应用 `io.github.yuanbaobaoo.zcodex`）。上游基线 **v4.2.0**，运行时为华为 OHOS Electron v40.0.1（Chromium 144）；真机基准 HUAWEI MateBook Pro（产品型号 HAD-W32、硬件版本 L1001、系统版本 HAD-W24 7.0.0.136(SP7C00E100R13P5)）/ API 26 / 3120×2080。
 
 > 包名以 `packages/desktop/ohos/AppScope/app.template.json5` 为准。
 > 桌面端功能跟随上游；`apps/zcode-cli` 仅作为 HAP 内置 Agent 运行时复用上游源码。
@@ -100,7 +100,7 @@ specs/ohos-port/
 | [impl-04 权限、文件与凭据](./impl/impl-04-权限文件与凭据.md)           | 权限矩阵与授权 API、全盘/Desktop 目录授权、凭据安全存储                 | 平台事实+已实现 |
 | [impl-05 显示、主题与性能](./impl/impl-05-显示主题与性能.md)           | 模拟器渲染降级、系统栏深浅跟随、真机渲染基线                            | 已实现+清单     |
 | [impl-06 本机电脑控制](./impl/impl-06-本机电脑控制.md)                 | 真屏 CUA、独立 Helper、工具面规则、链路排查                             | 已实现          |
-| [impl-07 设备通道与调试](./impl/impl-07-设备通道与调试.md)             | 随包 hdc-direct、hdc 统一转发、devecocli 镜像 CLT、内置 skill、设备排查 | 已实现          |
+| [impl-07 设备通道与调试](./impl/impl-07-设备通道与调试.md)             | 随包 hdc-direct、hdc 统一转发、桥目录产物、内置 skill、设备排查         | 已实现          |
 | [impl-08 开发包与数据根](./impl/impl-08-开发包与数据根.md)             | dev 包身份（包名/label/签名）与独立数据根 `~/.zcode-dev`                | 已实现          |
 | [impl-09 投送与语音输入](./impl/impl-09-投送与语音输入.md)             | 华为分享投送、Composer 语音输入                                         | 已实现          |
 | [impl-11 平台适配治理与不变量](./impl/impl-11-平台适配治理与不变量.md) | 单控制通道、15 条不变量、禁止恢复清单、不采用的方案                     | 治理            |
@@ -109,7 +109,7 @@ specs/ohos-port/
 
 | 文档                                                       | 内容                                                                         | 状态   |
 | ---------------------------------------------------------- | ---------------------------------------------------------------------------- | ------ |
-| [plan-01 待实施与路线图](./plan/plan-01-待实施与路线图.md) | 交付加固（签名预检/App Bundle 等）、CUA 与终端收尾、遗留工程问题、待验证事实 | 待实施 |
+| [plan-01 待实施与路线图](./plan/plan-01-待实施与路线图.md) | 交付加固（签名预检/App Bundle 等）、终端与界面收尾、遗留工程问题、待验证事实 | 待实施 |
 
 ### `defer/` — 已规划·推迟实现
 
@@ -138,8 +138,8 @@ specs/ohos-port/
 1. **选 Electron，不重写也不套壳**：复用上游 UI/业务/Agent 源码，只在运行时适配层解决平台差异；二进制只做一处 io_uring 禁用补丁。
 2. **单一控制通道**：产品级桌面控制只保留 CUA → ArkTS 桥；设备调试只经 `hdc-direct` CLI + skill，不提供 UI 控制工具面。
 3. **电脑控制在真屏上做**：`displayId=0` 截图与注入，直接驱动系统光标；不提供自定义指针 overlay，虚拟屏 + PiP 现阶段不做（见 [defer-01](./defer/defer-01-虚拟屏与虚拟桌面.md)）。
-4. **hdc-direct CLI**：随包 `hdc-direct` 直连 hdcd，host 注入 `ZCODE_HDC_TARGET`；提示词由内置 skill `ohos-dev` 承担。
-5. **终端由 broker 持有系统 zsh**：Main 用用户 CLT Node 拉起 broker，Host 经 MessagePort 走 `ohos-pty`；不引入 PTY/HNP，没有 CLT Node 时明确报错。
+4. **hdc-direct CLI**：随包 `hdc-direct` 直连 hdcd，host 注入 `ZCODE_HDC_TARGET`；提示词由内置 skill `ohos-dev` 承担。命令行工具（CLT）的使用知识只存在于该 skill——ZCodeX 不包装、不重配置用户的工具（含 `devecocli`），也不修改用户安装的 command-line-tools。
+5. **终端由 broker 持有系统 zsh**：ZCodeX 自身组件只使用 Electron 内置的 Node 运行时，不查找外部 Node；用户侧命令（包括 Node 本身）按用户环境原样执行，ZCodeX 不提供兜底 shim。官方/内置 stdio MCP server（含 `node_repl`）同样跑在内嵌运行时上：spawn 拦截把它们转成 agent 线程内的 Worker 伪子进程（impl-03 §1）。终端 broker 是 Main 进程内的 Worker 线程并持有系统 zsh，Host 经 MessagePort 走 `ohos-pty`；Agent Bash 的 `SHELL` 是 broker exec 通道的虚拟 shell 标识，命令由 agent 线程内的 spawn 拦截经 exec 通道落到 broker 的 `zsh -ilc`，没有 wrapper 进程；不引入 PTY/HNP，broker 起不来时明确报错。
 6. **无需重编 Electron**：平台约束全部在适配层解决。
 
 ## 常用命令

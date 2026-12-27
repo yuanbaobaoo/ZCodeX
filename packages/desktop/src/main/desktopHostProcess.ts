@@ -764,8 +764,8 @@ export function spawnHostProcess(
     child.postMessage(hostInitMessage);
   } else {
     const { port1, port2 } = new MessageChannelMain();
-    // OHOS：utility 进程禁止 fork 且看不到 /usr/bin；Main 只启动 CLT Node broker（broker
-    // 持有 zsh），Host 经专用 MessagePort 与 broker 通信，Host 仍是终端服务所有者。
+    // OHOS：utility 进程禁止 fork 且看不到 /usr/bin；broker 是 Main 进程内的 Worker 线程
+    // （broker 持有 zsh），Host 经专用 MessagePort 与 broker 通信，Host 仍是终端服务所有者。
     let transferPorts: MessagePortMain[] = [port2];
     let initMessageWithPty = hostInitMessage;
     if (shouldAttachOhosTerminalBroker()) {

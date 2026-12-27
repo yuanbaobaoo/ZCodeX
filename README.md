@@ -69,13 +69,15 @@ pnpm ohos:release            # 正式发布（固定 production）：默认 rele
 
 ## 下载
 
-| 内容                | 链接                                                                                                                            |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| 最新签名 `.app`     | [ZCode-latest-ohos-arm64.app](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64.app)         |
-| 历史版本 / 校验文件 | [Releases](https://github.com/yuanbaobaoo/ZCodeX/releases)（推 `v<versionName>` tag，CI 自动构建发布，附 sha256）                 |
+| 内容                                       | 链接                                                                                                                            |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| 签名 `.app`（`latest` 别名，随签名发布链路的首个 Release 生效） | [ZCode-latest-ohos-arm64.app](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64.app)         |
+| 历史版本 / 校验文件                        | [Releases](https://github.com/yuanbaobaoo/ZCodeX/releases)（推 `v<versionName>` tag，CI 自动构建发布，附 sha256）                 |
 
-Release 里是 installer 形态的签名 `.app`（`manifest.json` + `Contents/zcode/*.hap`），CI 用仓库的
-`release` 签名组做 HAP 级与 app 级签名。装机前确认签名 Profile 的 `allowed-acls` 覆盖应用申请的
+Release 资产由 `ohos-hap.yml` 产出：installer 形态的签名 `.app`（`manifest.json` + `Contents/zcode/*.hap`）
+加 `sha256.txt`，CI 用仓库的 `release` 签名组做 HAP 级与 app 级签名。当前已发布的 Release
+（`v4.2.0-ohos-patch1`）资产是未签名 HAP——签名 `.app` 的发布路径还没有产出过 Release。
+装机前确认签名 Profile 的 `allowed-acls` 覆盖应用申请的
 受限权限，缺哪条装机报 9568289，见[自行签名安装](#自行签名安装权限提示)。
 
 ## 环境准备
@@ -122,7 +124,9 @@ pnpm ohos:release                                       # 正式发布：签名 
   `package.json` 的 `version` + `ohos.patch`（发版 tag 同样由这两个字段派生）。`build-profile.json5`
   缺失时会自动从模板复制并按 product 补齐条目。
 - `ohos:sign` 再跑一次 `assembleHap`，命中增量后只重跑 SignHap（实测约 4s）。签名组与材料见[签名](#签名)；
-  dev 组由 devecocli 生成，正式组由使用者自备（权限要求见[自行签名安装](#自行签名安装权限提示)）。
+  dev 组由 devecocli 生成（Windows 宿主上 `ohos:sign` / `ohos:run` 的 dev 材料自动生成开箱不可用，
+  手动序列见 [impl-01](specs/ohos-port/impl/impl-01-构建与打包.md)「签名」），正式组由使用者自备
+  （权限要求见[自行签名安装](#自行签名安装权限提示)）。
 - 产物路径按 product 分：release 是 `entry/build/release/outputs/release/zcode-release-{signed|unsigned}.hap`，
   dev 是 `entry/build/dev/outputs/dev/zcode-dev-{signed|unsigned}.hap`。
 - 内部流程：desktop 生产构建（tsup / vite，node20 兼容）→ 组装 resfile（含 io_uring 补丁，纯 Node）
@@ -130,7 +134,10 @@ pnpm ohos:release                                       # 正式发布：签名 
 - `ohos:release` 出 installer 模式签名 `.app`：`packages/desktop/dist/ZCode-<core>-patch<N>-ohos-arm64.app`，
   内层 HAP 与 `.app` 各签一次（形态与工具参数见
   [impl-01](specs/ohos-port/impl/impl-01-构建与打包.md)「设备类型与本地安装」）。
-- 安装：`pnpm ohos:sign` 后 `hdc install -r <signed hap>`；或者推 `v<versionName>` tag 交给 CI 出签名 `.app` 发 Release
+- 安装：dev 包 `pnpm ohos:sign` 后 `hdc install -r <signed hap>`（Windows 宿主的手动序列见
+  [impl-01](specs/ohos-port/impl/impl-01-构建与打包.md)「签名」）；正式 `.app` 不走 `hdc install`——
+  用户把 `.app` 放进 Downloads，在系统应用安装器里装机，流程见
+  [impl-01](specs/ohos-port/impl/impl-01-构建与打包.md)「设备类型与本地安装」；或者推 `v<versionName>` tag 交给 CI 出签名 `.app` 发 Release
   （CI 从 `package.json` 读版本）。
 
 ## 开发部署到鸿蒙 PC
@@ -193,7 +200,7 @@ pnpm ohos:run -- --hqf --device 127.0.0.1:5555   # 改了构建产物（out/）�
 
 | 签名组    | 谁生成                                                                                                                                                                              | 用途                                                                                                                                                                                     |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dev`     | devecocli（`devecocli auth login` → `signature generate --product dev`）                                                                                                            | `ohos:run` 的 dev 包（包名 `io.github.yuanbaobaoo.zcodex.dev`、桌面名 `ZCodeX-dev`，见 [impl-08](specs/ohos-port/impl/impl-08-开发包与数据根.md)）；材料缺失/过期时 `ohos:sign` 自动生成 |
+| `dev`     | devecocli（`devecocli auth login` → `signature generate --product default`；脚本以 `--product default` 生成调试材料。Windows 宿主上 `ohos:sign` 的自动生成开箱不可用，手动序列见 [impl-01](specs/ohos-port/impl/impl-01-构建与打包.md)「签名」）        | `ohos:run` 的 dev 包（包名 `io.github.yuanbaobaoo.zcodex.dev`、桌面名 `ZCodeX-dev`，见 [impl-08](specs/ohos-port/impl/impl-08-开发包与数据根.md)）；材料缺失/过期时 `ohos:sign` 自动生成 |
 | `release` | 使用者自备：app-dev 材料（p12 + cer + `developer_id` Profile），Profile 勾上下列受限权限（ACL）；按 [`build-profile.template.json5`](packages/desktop/ohos/build-profile.template.json5) 的注释填 `release` 条目 | `pnpm ohos:release`（默认组）/ 正式包签名 + app 级签名 |
 | 其它      | 使用者自备                                                                                                                                                                          | `pnpm ohos:sign -- --product <p> --signing <name>`                                                                                                                                       |
 
@@ -241,7 +248,7 @@ hdc shell "hilog -G 16M" && hdc shell "hilog -x -T Electron" # 应用日志（ma
 | 平台事实：权限 / V8 ABI / 沙箱约束 / 文件授权 / 凭据（改适配层前必读） | [impl-04 权限、文件与凭据](specs/ohos-port/impl/impl-04-权限文件与凭据.md)           |
 | 模拟器渲染降级、系统栏主题、真机性能基线                               | [impl-05 显示、主题与性能](specs/ohos-port/impl/impl-05-显示主题与性能.md)           |
 | 电脑控制：真屏 CUA、工具面与链路排查                                   | [impl-06 本机电脑控制](specs/ohos-port/impl/impl-06-本机电脑控制.md)                 |
-| 设备通道：随包 hdc-direct、devecocli 镜像 CLT、内置 skill              | [impl-07 设备通道与调试](specs/ohos-port/impl/impl-07-设备通道与调试.md)             |
+| 设备通道：随包 hdc-direct、桥目录启动器、内置 skill                    | [impl-07 设备通道与调试](specs/ohos-port/impl/impl-07-设备通道与调试.md)             |
 | 开发包身份与独立数据根                                                 | [impl-08 开发包与数据根](specs/ohos-port/impl/impl-08-开发包与数据根.md)             |
 | 投送与语音输入                                                         | [impl-09 投送与语音输入](specs/ohos-port/impl/impl-09-投送与语音输入.md)             |
 | 治理：单控制通道、15 条不变量、禁止恢复清单                            | [impl-11 平台适配治理与不变量](specs/ohos-port/impl/impl-11-平台适配治理与不变量.md) |

@@ -94,6 +94,6 @@ brew doctor                   # 自检
 | ------------------------- | -------------------------------------------------------------------------- |
 | 命令找不到                | `echo $PATH` 看有没有 `~/.harmonybrew/bin`；改 `.zshrc` 后重启 ZCode       |
 | `brew` 安装慢或看起来卡住 | 换网络；无 PTY 时进度条不刷新属正常，换 HiShell 观察                       |
-| Permission denied         | 目录未授权：Desktop 开「Desktop 目录」权限，其余目录开「访问全盘文件」；可执行文件被拦是签名闸门（`.codesign` 缺失或无效）：按 `ohos-dev` §5.1 的判据判定，ZCodeX 会按需原地签真实工具链 ELF（只读判据 → 同目录临时文件签名 → 原子替换）；不要自行 `chmod`、签用户文件或复制副本；ZCodeX 侧也失败就报错，并给出可在 HiShell 直接执行的构建/签名/装机命令序列（无需改动用户文件，见 `ohos-dev` §5.3） |
+| Permission denied         | 目录未授权：Desktop 开「Desktop 目录」权限，其余目录开「访问全盘文件」；可执行文件被拦是签名闸门（`.codesign` 缺失或无效）：按 `ohos-dev` §5.1 的判据判定，先做只读检查再决定处理路径（`ohos-dev` §5.2 的安全自签流程，或 §5.3 请用户在 HiShell 直接执行的构建/签名/装机命令序列）；`chmod` 无济于事 |
 | 全屏程序花屏、按键错乱    | 无 PTY，换 HiShell                                                         |
 | 装了工具仍不可用          | 确认 arm64 架构与依赖；跑 `brew doctor`；看命令是否在 `~/.harmonybrew/bin` |

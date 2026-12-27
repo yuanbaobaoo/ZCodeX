@@ -57,8 +57,7 @@
   "packages/desktop/test/desktopProductIdentity.test.ts",
   "packages/desktop/test/desktopRuntimeEnv.test.ts",
   "packages/desktop/test/desktopTerminalPtyRelay.test.ts",
-  "packages/desktop/test/desktopOhosTerminalBrokerCltNode.test.ts",
-  "packages/desktop/test/desktopOhosTerminalBrokerNodeRuntime.test.ts",
+  "packages/desktop/test/desktopOhosTerminalBroker.test.ts",
   "packages/desktop/test/ohosLoginShellSnapshotWriteBack.test.ts",
   "packages/desktop/test/desktopOhosTerminalZdotdir.test.ts",
   "packages/desktop/test/devDesktopRemoteProdScript.test.ts",
@@ -228,6 +227,7 @@
   "packages/shared/test/nodeSqliteCompat.test.ts",
   "packages/shared/test/ohosProtocolPlatform.test.ts",
   "packages/shared/test/ohosReleaseVersion.test.ts",
+  "packages/shared/test/ohosBrokerExecChild.test.ts",
   "packages/shared/test/ohosSpawnCompat.test.ts",
   "packages/shared/test/ohosRuntimeIdentity.test.ts",
   "packages/ui/test/ohosCuaPermissionReconcile.test.ts",
@@ -258,7 +258,9 @@
   "scripts/test/audit-conversation-session-json-out.test.mjs",
   "apps/zcode-cli/packages/adapters/tests/ohos-file-access-env.test.ts",
   "apps/zcode-cli/packages/bootstrap/tests/mcp-node-fallback-ohos.test.ts",
+  "apps/zcode-cli/packages/bootstrap/tests/mcp-node-fallback.test.ts",
+  "apps/zcode-cli/packages/bootstrap/tests/ohos-agent-shell-selection.test.ts",
+  "apps/zcode-cli/packages/bootstrap/tests/official-plugin-runtime.test.ts",
   "packages/zcode-cua/test/ohos-computer-use-app-binding-input.test.ts",
-  "packages/services/test/ohosSignedToolchain.test.ts",
   "apps/zcode-cli/packages/adapters/tests/background-exec-watchdog.test.ts"
 ]

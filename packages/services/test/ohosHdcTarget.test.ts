@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { resolveCommandLineToolPath, resolveOhosHdcTarget } from "../src/ohos/ohosUserShellEnv.js";
+import { resolveOhosHdcTarget } from "../src/ohos/ohosUserShellEnv.js";
 
 // impl-07：host 注入 ZCODE_HDC_TARGET，端口来自 `param get persist.hdc.port`。
 test("resolveOhosHdcTarget 把 persist.hdc.port 转成 TCP target", () => {
@@ -22,30 +22,6 @@ test("resolveOhosHdcTarget 吞掉读取异常，不阻断 host 启动", () => {
     resolveOhosHdcTarget(() => {
       throw new Error("param not found");
     }),
-    undefined,
-  );
-});
-
-// impl-07：devecocli 只读 COMMAND_LINE_TOOL_PATH，host 把 DEVECO_CLI_CLT_PATH 补成别名。
-test("resolveCommandLineToolPath 显式值优先，缺省回落到 DEVECO_CLI_CLT_PATH", () => {
-  assert.equal(
-    resolveCommandLineToolPath({
-      COMMAND_LINE_TOOL_PATH: "/clt/explicit",
-      DEVECO_CLI_CLT_PATH: "/clt/deveco",
-    }),
-    "/clt/explicit",
-  );
-  assert.equal(
-    resolveCommandLineToolPath({ DEVECO_CLI_CLT_PATH: "/clt/deveco" }),
-    "/clt/deveco",
-  );
-});
-
-test("resolveCommandLineToolPath 空值与空白都视为未设置", () => {
-  assert.equal(resolveCommandLineToolPath({}), undefined);
-  assert.equal(resolveCommandLineToolPath({ COMMAND_LINE_TOOL_PATH: "  " }), undefined);
-  assert.equal(
-    resolveCommandLineToolPath({ COMMAND_LINE_TOOL_PATH: " ", DEVECO_CLI_CLT_PATH: "  " }),
     undefined,
   );
 });

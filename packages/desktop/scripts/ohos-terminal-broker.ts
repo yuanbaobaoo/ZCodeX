@@ -1,6 +1,5 @@
-#!/usr/bin/env node
-// OHOS terminal broker POC: owns /usr/bin/zsh and speaks ohos-pty JSON lines over stdio.
-// Main starts this with the CLT Node runtime; Host connects through a relayed MessagePort.
+// OHOS terminal broker: owns /usr/bin/zsh and speaks ohos-pty JSON lines over stdio.
+// Main runs this file as a Worker thread in the Electron main process; Host connects through a relayed MessagePort.
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -89,8 +88,32 @@ function startSession(message: BrokerMessage): void {
   });
   sessions.set(sessionId + ":child", child);
 }
-// Agent Bash 的 exec 通道：wrapper 以本机 TCP 连接，broker 用系统 zsh -ilc 执行。
-const execServer = createServer((socket) => {
+// Agent Bash 的 exec 通道：agent 线程内的拦截客户端以本机 TCP 连接，broker 用系统 zsh -ilc 执行。
+const execServer = createServer({ allowHalfOpen: true }, (socket) => {
+  // 一个 socket 只承载一条 exec；命令还在跑时连接真正关闭（close）才杀命令——半关写端
+  // （end）的客户端仍在等输出，不能杀。SIGTERM 后 2s 仍活着再 SIGKILL。
+  let running: ChildProcess | undefined;
+  const killRunningCommand = (): void => {
+    const child = running;
+    running = undefined;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      /* 已退出 */
+    }
+    const pid = child.pid;
+    setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null && pid) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          /* 已退出 */
+        }
+      }
+    }, 2_000).unref();
+  };
+  socket.on("close", killRunningCommand);
   let buffer = "";
   socket.on("data", (chunk) => {
     buffer += chunk.toString();
@@ -121,6 +144,11 @@ const execServer = createServer((socket) => {
         env,
         stdio: ["ignore", "pipe", "pipe"],
       });
+      running = child;
+      child.on("spawn", () => {
+        if (!socket.destroyed)
+          socket.write(JSON.stringify({ type: "spawned", pid: child.pid }) + "\n");
+      });
       const sendData = (data: Buffer): void => {
         if (!socket.destroyed)
           socket.write(JSON.stringify({ type: "data", data: data.toString() }) + "\n");
@@ -128,10 +156,12 @@ const execServer = createServer((socket) => {
       child.stdout.on("data", sendData);
       child.stderr.on("data", sendData);
       child.on("error", () => {
+        running = undefined;
         if (!socket.destroyed) socket.write(JSON.stringify({ type: "exit", code: 127 }) + "\n");
         socket.end();
       });
       child.on("close", (code) => {
+        running = undefined;
         if (!socket.destroyed)
           socket.write(
             JSON.stringify({ type: "exit", code: typeof code === "number" ? code : 1 }) + "\n",
@@ -177,6 +207,8 @@ lines.on("line", (line) => {
   }
   if (message.type === "ohos-pty/kill") child.kill("SIGTERM");
 });
+// Worker 线程里 process.exit 会连 Electron main 一起杀：关掉 TCP 服务、杀掉 zsh 会话，
+// 让事件循环自然排空结束线程；信号由宿主进程处理。
 const shutdown = () => {
   for (const [key, value] of sessions)
     if (!key.endsWith(":child")) {
@@ -184,8 +216,6 @@ const shutdown = () => {
         value.kill("SIGTERM");
       } catch {}
     }
-  process.exit(0);
+  execServer.close();
 };
-process.on("SIGTERM", shutdown);
-process.on("SIGINT", shutdown);
 lines.on("close", shutdown);

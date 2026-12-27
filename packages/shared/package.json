@@ -23,6 +23,7 @@
     "./ohos-node-runtime-compat": "./src/ohosNodeRuntimeCompat.ts",
     "./ohos-node-sqlite-shim": "./src/ohosNodeSqliteShim.ts",
     "./ohos-node-compat-preload": "./src/ohosNodeCompatPreload.ts",
+    "./ohos-spawn-compat": "./src/ohosSpawnCompat.ts",
     "./sqlite-migrations": "./src/sqlite-migrations/index.ts",
     "./zcodeEndpoint": "./src/zcodeEndpoint.ts",
     "./workspaceFileSearch": "./src/workspaceFileSearch.ts",

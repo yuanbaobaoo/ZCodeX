@@ -26,7 +26,7 @@
 控制（唯一通道）
   Renderer / Agent ──IPC / 文件桥──▶ :cua 进程（cua HAR）──▶ 系统能力
   设备调试（旁路，不控制）
-  agent Bash（hdc → hdc-direct）/ devecocli（CLT 变量指向镜像根）──TCP target──▶ hdcd
+  agent Bash（hdc → hdc-direct）──TCP target──▶ hdcd
 ```
 
 - **控制**：CUA runtime（`packages/zcode-cua/ohos-computer-use.js`）编排，`:cua` 进程里的 ArkTS 执行；审批沿用上游 CUA 流程（[impl-06](impl-06-本机电脑控制.md)）。
@@ -49,7 +49,7 @@
 | 11  | 包名只有两类来源：正式名在 `AppScope/app.template.json5` 与 `entry/.../resources/base/profile/shortcuts_config.json`；dev 名由脚本派生并写入本机 `build-profile.json5`（模板里的 dev 字面量与 `resources_dev` 的快捷方式必须等于派生值） | `ohos-version.test.mjs` 钉正式名一致；`ensureDevProduct` 校验 dev 名，不一致直接报错 |
 | 12  | node_repl 的三个 broker socket（`znr` bootstrap / `znrc` CUA / `znrb` 浏览器代理）都落 host 下发的 `ZCODE_OHOS_SOCKET_DIR`，不跟随 `tmpdir()`                                                                                            | `browser-broker-ohos-socket.test.ts`、`cua-broker-ohos-socket.test.ts`               |
 | 13  | OHOS 截图不得走 CDP `Page.captureScreenshot`（端口 SIGTRAP）；viewport/clip 走 `capturePage`，fullPage 滚动分段 `capturePage` 后 main 行拼接，其它平台保持 CDP                                                                           | `browserScreenshotCapture`/`browserGuestManager` 平台分支 + 真机验收                 |
-| 14  | 终端 shell 只由 terminal broker 持有；Main 不创建 zsh，Host 不 forkpty                                                                                                                                                                   | `desktopMainChildProcessGuard.test.ts` + `ohosTerminalPtyRelayGuard.test.ts`         |
+| 14  | 终端 shell 只由 terminal broker（Main 进程内的 Worker 线程）持有；Host 不 forkpty                                                                                                                                                                   | `desktopMainChildProcessGuard.test.ts` + `ohosTerminalPtyRelayGuard.test.ts`         |
 | 15  | CUA 执行端只在 `:cua` 进程；主进程不实例化 `ComputerControlService`                                                                                                                                                                      | code review + `ps` 验收（[impl-06](impl-06-本机电脑控制.md)）                        |
 
 ## 5 自动检查
@@ -58,7 +58,7 @@
 | -------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `pnpm architecture:check -- --changed` | OHOS 适配文件必须在 policy 例外清单里，新文件要登记                                       |
 | `ohosPlatformReadGuard.test.ts`        | main 在 OHOS 上不能读白名单以外的路径                                                     |
-| `desktopMainChildProcessGuard.test.ts` | main 的同步 spawn 必须登记；异步只允许登录 shell 采集与终端 broker 两条路径               |
+| `desktopMainChildProcessGuard.test.ts` | main 的同步 spawn 必须登记；异步登记路径是登录 shell 采集，终端 zsh 在 Main 进程内的 broker Worker 线程里 spawn |
 | `browser-broker-ohos-socket.test.ts`   | 浏览器代理 socket 在 OHOS 身份下落 `ZCODE_OHOS_SOCKET_DIR`，非 OHOS 仍走 tmpdir           |
 | `ohosTerminalPtyRelayGuard.test.ts`    | 终端中继只走登记过的路径                                                                  |
 | 测试文件登记                           | 必须进 `scripts/engineering-test-files.json`，否则被 `retired-app-unit-evidence` 判成退役 |
@@ -76,6 +76,7 @@
 | `requestPermissionOnSetting` 请求 manual_settings             | 恒 `12100014`，API 用错                                                                                                                                                      |
 | main 侧 shots 子通道（`pollJsonRequests` 与 main 版截图落盘） | main 不提供 shots 通道；截图由 ArkTS 写 `computer-control/shots/`，runtime 读回 base64                                                                                       |
 | `ohos_hdc` 工具与迷你 CLT shim                                | 设备调试走随包 `hdc-direct` CLI + 内置 skill（[impl-07](impl-07-设备通道与调试.md)）；工具面与 shim 不提供                                                                   |
+| 桥目录 `devecocli` 启动器 / 镜像 CLT 根 / 工具链自签          | 应用不包装、不重配置用户的 CLT 与 devecocli；CLT 用法只在内置 skill（[impl-07](impl-07-设备通道与调试.md)）；残留产物由启动清理                                             |
 | HNP（`electron.hnp`）                                         | 装机报 9568407；`module.json5` 里 `hnpPackages` 保持注释状态，恢复需先解决打包                                                                                               |
 | node-pty 与 Main 托管 zsh                                     | 用户明确否决；forkpty 不可用（[impl-03](impl-03-运行时与终端.md) §9/§10）                                                                                                    |
 | 官方 hdc server 作为产品通道                                  | 沙箱内 server 起不来：设备侧私钥路径与 hdc 自选 UDS 路径权限（AF_UNIX bind 能力本身具备）；`list targets` / `shell` 空输出且退出码 0（[impl-07](impl-07-设备通道与调试.md)） |

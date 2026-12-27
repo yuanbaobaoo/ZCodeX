@@ -37,9 +37,12 @@ const ALLOWED_MAIN_FILES = new Map<string, string>([
   // OHOS 终端中继：main 域托管系统 /usr/bin/zsh（isOhosRuntime 门控 + ohos-pty/spawn
   // 消息驱动；host/native child 域看不到系统 shell，impl-03）。
   ["desktopTerminalPtyRelay.ts", "旧 OHOS 终端中继（已由 broker 替代，待删除）"],
-  // OHOS 终端 broker（impl-03 §9）：Main 只启动 CLT Node 普通子进程，zsh 由 broker 持有；
-  // 不再在 Main 域 spawn zsh。
-  ["desktopOhosTerminalBroker.ts", "OHOS 终端 broker：Main spawn CLT Node，zsh 归 broker"],
+  // OHOS 终端 broker（impl-03 §9）：Main 进程内的 Worker 线程持有 zsh，异步 spawn 在
+  // Worker 线程里；登记条目覆盖的是内嵌 broker 脚本字符串里的 import，不是 main 的调用点。
+  [
+    "desktopOhosTerminalBroker.ts",
+    "OHOS 终端 broker：Main 进程内的 Worker 线程持有 zsh，异步 spawn 在 Worker 线程里",
+  ],
   // 上游 v3.17.1 原生打开方式探测：spawn 仅在 darwin/win32/linux 分支内调用；
   // OHOS 平台（platform="ohos"）query 返回空列表、open 抛 platform_not_supported。
   ["file-open-apps/native.ts", "上游原生打开方式探测，OHOS 平台不命中任何分支"],

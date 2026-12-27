@@ -49,7 +49,7 @@ test("ensureOhosHdcDirectLauncher: 无 ssh 配置也生成 hdc-direct 启动器"
     const launcher = join(binDir as string, "hdc-direct");
     assert.equal(existsSync(launcher), true);
     const content = readFileSync(launcher, "utf8");
-    // hdc-direct 只执行随包 CLI，不硬编码 CLT 路径；hdc 转发器与镜像根在 ohosHdcBridge.test.ts（impl-07）
+    // hdc-direct 只执行随包 CLI，不硬编码 CLT 路径；hdc 转发器在 ohosHdcBridge.test.ts（impl-07）
     assert.match(content, /node-runtime\/hdc-direct\/dist\/src\/cli\.js/u);
     assert.match(content, /HDC_KEY_DIR=/u);
     assert.match(content, /\.zcode\/bridge\/hdc/u);
@@ -317,7 +317,7 @@ test("无快照：不重放 rc，PATH 保持引导值；有快照才整体替换
   }
 });
 
-test("回灌：快照落到 process.env 后，终端 broker 需要的 CLT 变量在 env 里", () => {
+test("回灌：用户环境里的 CLT 变量经快照进入 process.env（用户环境直通，应用不改写）", () => {
   const base = makeSandboxBase();
   const saved = {
     DEVECO_CLI_CLT_PATH: process.env.DEVECO_CLI_CLT_PATH,

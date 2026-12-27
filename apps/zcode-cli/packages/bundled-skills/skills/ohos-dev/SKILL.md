@@ -6,10 +6,11 @@ when_to_use: "用户要做鸿蒙应用开发，或询问开发方式、工具链
 
 # 在本机开发鸿蒙应用
 
-你运行在鸿蒙 PC 上的 ZCode 应用里。硬性依赖只有 `node` 与应用自带的设备客户端（`hdc` /
-`hdc-direct`，两者等价）；OHOS SDK、`devecocli`、`hvigorw`、`python` 都可以由用户以任意
-方式提供（命令行工具、DevEco Studio、brew、npm、手工解包）。**要做的是发现它们，而不是
-假定某一种安装布局。**
+你运行在鸿蒙 PC 上的 ZCode 应用里。ZCodeX 自身跑在应用内嵌的 Node 上，不依赖用户环境的任何
+工具；agent 要用的是**用户环境里**的工具。设备客户端（`hdc` / `hdc-direct`，两者等价）由应用
+自带，但它们的启动器要用用户 PATH 上的 `node` 执行随包客户端；OHOS SDK、`devecocli`、
+`hvigorw`、`python` 都可以由用户以任意方式提供（命令行工具、DevEco Studio、brew、npm、手工
+解包）。**要做的是发现它们，而不是假定某一种安装布局。**
 
 > **边界**：本技能服务鸿蒙应用开发——既包括实际创建、构建、签名、安装、调试，也包括用户询问开发方式、
 > 工具链和环境。与开发无关的普通系统巡检（只想看系统版本、设备信息或做桌面操作）不要走下面的环境门禁
@@ -21,32 +22,35 @@ when_to_use: "用户要做鸿蒙应用开发，或询问开发方式、工具链
 > 这不是系统巡检清单——与开发无关的系统/设备环境查询跳过本节和 §1。
 
 ```sh
-command -v node || echo 缺少:node
+command -v node || echo 可选缺失:node
 command -v hdc || echo 缺少:设备客户端
 command -v devecocli || echo 可选缺失:devecocli
-command -v devecocli >/dev/null && devecocli auth status 2>&1 | head -5   # 可选：登录态/签名材料可用性
-echo "$ZCODE_OHOS_REAL_HOME"                                              # 可选：真实 home（未登录的判据）
+command -v devecocli >/dev/null && HOME="${ZCODE_OHOS_REAL_HOME:-$HOME}" devecocli auth status 2>&1 | head -5   # 可选：登录态/签名材料可用性
+echo "$ZCODE_OHOS_REAL_HOME"                                              # 真实 home（devecocli 凭据/签名材料的判据）
 ```
 
-- `node` 必须有：设备客户端就是一个 Node 程序。
+- `node` 是用户环境里的普通命令，ZCodeX 自身不需要它。谁要它：随包 `hdc`/`hdc-direct` 启动器
+  用 PATH 上的 `node` 执行随包客户端（缺了报 `hdc-direct: node not found in PATH`）；
+  hvigor 与 ohpm 跑在 CLT 自带的 node 上，不看 PATH。
 - 设备客户端必须有：应用里的 `hdc` 与 `hdc-direct` 等价，都指向随包客户端；报缺失说明桥目录
   没生成，如实报告，不要到别的路径找替代品。
 - `devecocli` 是**可选项**：用户的包源里有时，可以用 node/npm 安装（安装前先问用户）；
-  没有就改用 `hvigorw` 构建。
+  没有就改用 `hvigorw` 构建。ZCodeX 不包装、不重配置它，`command -v devecocli` 命中的就是
+  用户自己安装的那个（用法与限制见 §2）。
 - **签名材料先看**：`devecocli auth status` 不是已登录态时，签名会退回 OpenHarmony 默认证书、
   真机拒装。这一步早点问用户要材料，比构建完再返工便宜得多。
 - **「未登录」先分清环境限制和真的掉线**：devecocli 的登录态是**持久的**——token 在真实 home 的
   `~/.config/deveco-cli/token.{dek,enc}`，跨进程、跨会话、应用重启都还在，只有显式
   `devecocli auth logout` 才清掉。devecocli 按 `$HOME` 解析凭据目录（**不看
-  `XDG_CONFIG_HOME`**）：真实 home 不可读时启动器不注入凭据目录，`auth status` 就报未登录。
-  这是**环境限制，不是掉线**，不要据此重新 `auth login`。判据：真实 home 可读 →
-  `auth status` 的结论可信；真实 home 不可读 → 按环境限制处理并上报。
-- `node` 和设备客户端都没有时：**停下**，说清缺什么、怎么补，然后问用户；
+  `XDG_CONFIG_HOME`**），而应用里 `HOME` 是应用沙箱：直接跑 `auth status` 读不到真实登录态，
+  要带 `HOME="$ZCODE_OHOS_REAL_HOME"` 跑（§2）。真实 home 不可读时按**环境限制**处理并上报，
+  不要据此重新 `auth login`。
+- 设备客户端与它要的 `node` 都没有时：**停下**，说清缺什么、怎么补，然后问用户；
   不要开始写工程代码，不要猜 CLT 绝对路径，也不要把 token 花在跑不起来的构建上。
-- **不自行修用户环境的可执行文件**：可执行文件不可执行时（缺执行位、缺签名、被平台拦下），
-  ZCodeX 侧会按需原地签真实工具链 ELF——只读判据 → 同目录临时文件签名 → 原子替换（§5.2）。agent 不要
-  自己 `chmod`、不要自己签任何文件、不要把用户文件复制到别处再签、不要自己跑 `selfsign` 写任何东西。
-  ZCodeX 侧也失败时停下报错并上报，带上路径与原因；兜底命令序列见 §5.3。
+- **用户工具链文件是否要动，由 agent 按事实自行判断**：可执行文件被平台签名闸门拦下时
+  （判据见 §5.1），可以先做只读检查（§5.2），再决定是自签（§5.2 的安全流程）还是请用户在
+  自己的终端会话里完成（§5.3）。`chmod` 无济于事——闸门看签名，不看权限位。除 §5.2 描述的
+  自签外，不改用户环境的其它文件。
 
 ## 1. 查找 OHOS SDK（三级降级，命中即停）
 
@@ -74,7 +78,7 @@ find_sdk_from_tool() {
   for tool in hdc hvigorw ohpm; do
     p="$(command -v "$tool" 2>/dev/null)" || continue
     rp="$(readlink -f "$p" 2>/dev/null || printf '%s' "$p")"
-    # 桥目录里的是应用生成的镜像（.zcode/bridge），不是用户的 SDK，跳过
+    # 桥目录里的是应用生成物（.zcode/bridge），不是用户的 SDK，跳过
     case "$rp" in
       */.zcode/bridge/*) continue ;;
     esac
@@ -131,16 +135,26 @@ find_sdk_from_tool() {
 
 ### 关于 `devecocli`
 
-应用在桥目录提供了一个 `devecocli` 启动器：它对**所有**子命令都把 `COMMAND_LINE_TOOL_PATH`
-与 `DEVECO_CLI_CLT_PATH` 指向应用生成的镜像 CLT 根——镜像跟随真实 CLT，除 `toolchains/hdc`
-转发到随包 `hdc-direct` 外，`node`/`ohpm`/`hvigor` 的被校验入口是镜像内的真实文件，其余
-条目链接用户真实的 CLT。镜像里的 node 是包装脚本，固定 exec 真实 CLT 的 node，不复制副本、
-不自签；真实 CLT 的工具链 ELF 由 ZCodeX 按需原地自签（§5.2）。所以 `device`/`log`/`ui` 能列到设备，
-`build`/`create`/`signature`/`auth` 仍在真实 CLT 的目录树上工作。镜像根必须与真实 CLT
-同步：真实 CLT 升级后重启应用重建，否则 devecocli 报
-`Unsafe toolchain path: node resolves outside the toolchain root`。`command -v devecocli`
-失败时启动器报 127，此时用 node/npm 安装（先问用户），或直接用 `hvigorw` 构建。某个子命令
-在镜像根下出问题时，用 `ZCODE_OHOS_DEVECOCLI_REAL_CLT=1 devecocli …` 回到用户原环境排障。
+ZCodeX 不包装、不重配置 `devecocli`：`command -v devecocli` 命中的就是用户自己安装的那个。
+要在应用里让它工作在用户的真实 CLT 与登录态上，记住三条事实：
+
+- **CLT 变量**：devecocli 只认 `COMMAND_LINE_TOOL_PATH`（设备平台分支不读
+  `DEVECO_CLI_CLT_PATH`），并按 `<root>/sdk/default/openharmony/toolchains/hdc` 推导它内部
+  调用的 hdc。要落在用户真实 CLT 上，显式给 `COMMAND_LINE_TOOL_PATH=<真实 CLT 根>`——值从
+  环境里已有的 `DEVECO_CLI_CLT_PATH` 取，或按 §1 的 SDK 发现步骤找。
+- **HOME**：devecocli 按 `$HOME` 解析登录凭据（`~/.config/deveco-cli`）与签名材料
+  （`~/.ohos/config`），不看 `XDG_CONFIG_HOME`。应用里 `HOME` 是应用沙箱，直接跑等于一个
+  空账号；要操作用户真实的登录态与签名材料，用 `HOME="$ZCODE_OHOS_REAL_HOME"` 跑。真实
+  home 不可读时做不到（读不到凭据目录），如实上报，不要改写用户文件来绕。
+- **设备子命令在应用内够不到设备**：`device`、`log`、`ui` 以及一切内部调 hdc 的子命令调用
+  的是真实 CLT 的 hdc 客户端，它需要一个 hdc server，而应用沙箱起不了 server——这些子命令
+  在应用里跑出的设备相关结论恒为空（典型 `No active devices.`）。设备操作一律走随包
+  `hdc`/`hdc-direct`。
+
+报错含义：`COMMAND_LINE_TOOL_PATH is invalid: … missing required: node, ohpm, hvigor.` 与
+`Unsafe toolchain path: node resolves outside the toolchain root` 都表示该变量没有指向一个
+完整的真实 CLT 根（缺被校验的 node/ohpm/hvigor 入口，或根里有路径 realpath 落到根外）——
+核对并修正变量值或换用 hvigorw，不要改用户环境迁就变量。
 
 - **登录拉不起浏览器时**：`devecocli auth login` 会打印
   `无法自动打开浏览器，请手动复制以下登录链接到浏览器打开：<链接>`，然后等本地回调，超时后
@@ -184,10 +198,9 @@ find_sdk_from_tool() {
      --analyze=off --parallel --incremental
    ```
 
-   遇到 "permission denied" 先按 §5 判定是不是签名闸门；ZCodeX 侧会按需原地签真实工具链 ELF
-   （只读判据 → 同目录临时文件签名 → 原子替换，§5.2）。agent 不要 `chmod`、不要自签、不要把文件
-   复制到别处再试；ZCodeX 侧也失败就停下报错并上报（带上文件路径与原因），并给出可在 HiShell
-   直接执行的命令序列（§5.3）。
+   遇到 "permission denied" 先按 §5.1 判定是不是签名闸门；是的话按 §5.2 只读检查确认，
+   再决定按 §5.2 的安全流程自签还是请用户在自己的会话里完成（§5.3）。`chmod` 无济于事
+   （闸门看签名，不看权限位）；动用户工具链文件前向用户说明。
 3. **签名是唯一真正的门槛**：鸿蒙真机只安装华为调试材料签的 HAP。
 
    - 先看 `devecocli auth status`：不是已登录态时签名会退回 OpenHarmony 默认证书，
@@ -278,18 +291,20 @@ find_sdk_from_tool() {
 - 截图、layout dump 这类运行产物一律写 `$TMPDIR` 或工程外：工程目录只放源码与构建产物，
   不要把临时文件留在用户的工程里。
 - 随包的 `rg`/`find`/`ugrep` 没有可执行位：用 `/bin/grep` 和 `/usr/bin/find`。
-- 有的工具链 `node` 没可执行位或被签名闸门拦下：如实报告路径与原因，不要自己 `chmod` 或自签；
-  ZCodeX 侧会按需原地签真实工具链 ELF（§5.2）；ZCodeX 侧也失败时给出可在 HiShell 直接执行的
-  命令序列（§5.3）。
+- 有的工具链 `node` 没可执行位或被签名闸门拦下：按 §5.1 判据如实报告路径与原因；处理路径
+  （§5.2 只读检查 → 决定是否自签，或 §5.3 请用户执行）由 agent 自行判断，`chmod` 无济于事。
 
 ## 5. 可执行文件不可执行：签名闸门、判据与处理路径
 
 ### 5.1 根因判据
 
-ZCodeX 应用进程（uid 20020264，SELinux `u:r:develop_tools_hap:s0`）execve 用户环境里的 ELF
-时，平台强制**二进制签名校验**（BinSec `CheckSigned`）：ELF 的 `.codesign` 段缺失、或段头无效，
-一律被拒，报 `Permission denied` / 退出码 126。**执行位只是必要条件**：属主、组、模式都满足
-（例如 `file_manager` 组、`-rwxrwx---`）照样被拒——闸门看的是签名，不是权限位。
+ZCodeX 以 Developer-ID 签名 `.app` 装机的进程（uid 20020264，SELinux
+`u:r:develop_tools_hap:s0`）execve 用户环境里的 ELF 时，平台强制**二进制签名校验**（BinSec
+`CheckSigned`）：ELF 的 `.codesign` 段缺失、或段头无效，一律被拒，报 `Permission denied` /
+退出码 126。**执行位只是必要条件**：属主、组、模式都满足（例如 `file_manager` 组、
+`-rwxrwx---`）照样被拒——闸门看的是签名，不是权限位。闸门只在 `develop_tools_hap` 域强制：
+debug 签名 HAP `hdc install` 装机的进程在 `u:r:develop_tools_debug_hap:s0` 域，同一批未签名
+文件放行（实测设备上 CLT 的 `node/bin/node` 在两个域都能执行）。
 
 判定「是签名问题，不是文件损坏、不是权限位」的三条对照，命中即按签名问题处理：
 
@@ -302,68 +317,52 @@ ZCodeX 应用进程（uid 20020264，SELinux `u:r:develop_tools_hap:s0`）execve
 对照事实：HiShell（uid 20020086、`u:r:hishell_hap:s0`）不做这项校验，同一个未签名文件在 HiShell
 能正常执行。所以「文件在别的终端能跑、在 ZCodeX 里跑不了」= 签名问题，不是文件损坏、不是权限位。
 
-### 5.2 ZCodeX 侧的处理（按需原地签真实工具链 ELF）
+### 5.2 只读检查与自签（是否使用由 agent 决定）
 
-**范围**：ZCodeX 按需原地签真实 CLT 里的工具链 ELF；除此之外不改写用户环境的任何文件——不 `chmod`、
-不 strip 用户其它文件、不改用户自己的配置与脚本、不做其它自修。工具链 ELF 原地自签**不影响该文件在
-HiShell 下的执行能力**（HiShell 域不校验二进制签名）。
+本节是 agent 自己的知识：应用侧没有自动自签机制，是否签、何时签、还是改走 §5.3，由 agent
+按当前任务自行判断（这是改写用户工具链文件的操作，动手前向用户说明）。
 
-**触发时机**：懒执行，在每个 agent client 启动前完成；已有有效签名时这条路径是 no-op，只做只读检查。
+**只读检查**（先做，不改任何内容）：`selfsign --check <文件>`。退出 0（`check ok`）→ 该文件
+已有有效 `.codesign` 段，签名闸门不会拦它。失败时输出区分三种状态：`no .codesign section`
+（段缺失）、`bad ElfSignInfo header`（段头无效）、`already has a .codesign section`
+（段已存在——带段但段头无效时按段头无效处理）。
 
-**处理顺序**（ZCodeX 自己走，agent 只负责调用）：
+**设备上可用的签名工具**：
 
-1. **状态命中**：状态文件记的 size + mtime 与真实文件一致 → 跳过，连判据都不跑。
-2. **只读判据**：`selfsign --check <真实文件>`；`check ok` → 该文件已有有效 `.codesign` 段，
-   什么都不做。
-3. **判据不通过 → 原子签**：`cp` 到同目录临时文件 `.zcode-sign-<name>.<pid>.<8位hex>` →
-   `selfsign --strip <临时文件>` → `selfsign <临时文件>`（原地追加签）→
-   `selfsign --check <临时文件>`（必须 `check ok`）→ `mv` 覆盖真实文件 →
-   `selfsign --check <真实文件>` 复核。
-4. **任一步失败**：删临时文件、明确报错，真实文件保持原样。
+- HarmonyBrew 的 `selfsign`：`$ZCODE_OHOS_REAL_HOME/.harmonybrew/Cellar/ohos-selfsign/*/bin/selfsign`，
+  用法 `selfsign <input_elf> [output_elf] [--force] [--strip] [--check]`，flag 位置不敏感；
+  自签即不带输出路径的原地追加。
+- CLT 自带的签名工具：`<CLT>/sdk/default/openharmony/toolchains/lib/binary-sign-tool`
+  （jar 参数形状）：`sign -mode localSign -selfSign 1 -keyAlias <别名> -inFile <文件>
+  -signAlg SHA256withECDSA -outFile <输出>`，用 `display-sign -inFile <文件>` 复核——输出含
+  `code signature is self-sign` 与 `display-sign success` 即有效。
 
-**判据只有只读的 `--check`，绝不对真实文件做 exec 试跑**：exec 会让平台 `code_protect` 改
-mtime/ctime，并让该 inode 变不可写。
+**决定自签时的安全流程**（两把钥匙：临时文件 + 原子替换）：
 
-**候选集**（相对真实 CLT 根的完整相对路径，默认 13 项）：
+1. `cp` 真实文件到**同目录**临时文件；
+2. 在临时文件上签名（`selfsign` 先 `--strip` 再签；`binary-sign-tool` 直接输出到临时文件）；
+3. 只读复核临时文件（`--check` / `display-sign`，必须通过）；
+4. `mv` 原子替换真实文件，再复核一次；
+5. 任一步失败：删临时文件、如实报告，真实文件保持原样。
 
-- `toolchains/restool`、`toolchains/lib/hap-sign-tool`、`toolchains/lib/ohos_packing_tool`、
-  `toolchains/lib/binary-sign-tool`、`toolchains/t1`、`toolchains/t2`、`toolchains/ark_disasm`、
-  `toolchains/syscap_tool`、`toolchains/rawheap_translator`、`toolchains/js_rawheap_translator`、
-  `sdk/default/openharmony/js/build-tools/ace-loader/bin/ark/build/bin/es2abc`、
-  `sdk/default/openharmony/js/build-tools/ace-loader/bin/jerry`、
-  `sdk/default/openharmony/js/build-tools/ace-loader/bin/jerry-snapshot`。
-
-`hdc` 走随包客户端，不在候选集里；`libusb_shared.z.so` 不是 exec 对象，也不在候选集里。
-
-**签名工具**：优先 `selfsign`（`<真实 home>/.harmonybrew/Cellar/ohos-selfsign/*/bin/selfsign`，用法
-`selfsign <input_elf> [output_elf] [--force] [--strip] [--check]`，flag 位置不敏感）；回退真实 CLT 的
-`toolchains/lib/binary-sign-tool`；两者都不可 exec 时**明确报错**，不做其它自修。回退工具自身在候选集
-内时优先签它。
-
-**进程内互斥**：整条流程由一个单例 Promise 把守，冷启动多个 NodeService 不会并发进入同一批文件的签名。
-
-**状态文件**：桥目录的 `toolchain-sign-state.json`，逐候选记真实文件签名后的 size + mtime 与条目状态；
-命中即跳过。写状态前重新读取并合并，不整份覆盖。
-
-**失败一律 fail-open**：只记日志，不阻断启动、不阻断命令；错误文案点名签名闸门与具体文件路径，并区分
-三种状态——`no .codesign section`（段缺失）、`bad ElfSignInfo header`（段头无效）、
-`already has a .codesign section`（段已存在）。
+**绝不对真实文件做 exec 试跑**：exec 会让平台 `code_protect` 改 mtime/ctime，并让该 inode
+变不可写；判据只用只读的 `--check` / `display-sign`。
 
 支撑事实：
 
-- **签名会重写 ELF**（体积 +6.3–7.5 KB，新增 4096 字节 `.codesign` 段），所以签名是最后一步变换；
-  hvigor 首次构建准备 SDK toolchain 时会重写 toolchain ELF 并抹掉签名，这时状态文件记的 size + mtime
-  对不上，会重新判定并重签；
-- 镜像里的 `toolchains/` 条目指向真实 CLT 的路径，真实文件被替换后链接照旧解析到新文件——
-  **签名即时生效**。
+- **签名会重写 ELF**（体积 +6.3–7.5 KB，新增 4096 字节 `.codesign` 段）；
+- **hvigor 可能在首次构建准备 SDK toolchain 时重写工具链 ELF 并抹掉签名**——一个文件当前
+  是否有有效签名会随构建变化，不要凭记忆断定，重查即可；
+- 工具链 ELF 原地自签**不影响该文件在 HiShell 下的执行能力**（HiShell 域不校验二进制签名）；
+- hvigor 构建期实际 spawn 的工具链 ELF 通常在 `sdk/default/openharmony/toolchains/` 下
+  （`restool`、`lib/hap-sign-tool`、`lib/ohos_packing_tool`、`lib/binary-sign-tool` 等）与
+  `sdk/default/openharmony/js/build-tools/ace-loader/bin/` 下（`es2abc`、`jerry`、
+  `jerry-snapshot`）；`hdc` 走随包客户端，`libusb_shared.z.so` 不是 exec 对象。
 
-**agent 不要**：自己 `chmod`、自己跑 `selfsign` 写任何东西、把用户文件复制到别处再签。ZCodeX 侧也失败
-时（典型是签名工具不可用）停下报错并上报（带上路径与原因），并按 §5.3 给出命令序列。
+### 5.3 交给用户的路径：在自己的 HiShell 会话里完成构建 → 签名 → 装机
 
-### 5.3 兜底路径：在用户的 HiShell 会话里完成构建 → 签名 → 装机
-
-**ZCodeX 自身的处理也失败时**（典型是签名工具不可用，或自签报错），走这条兜底路径：**输出一套可直接
-粘贴到 HiShell 执行的命令序列**，由用户在自己的终端会话里跑完。
+应用内执行用户工具链被签名闸门拦下、而 agent 决定不自签（或自签不可行）时，可以走这条路径：
+**输出一套可直接粘贴到 HiShell 执行的命令序列**，由用户在自己的终端会话里跑完。
 
 > 这些命令**由用户在自己的终端会话（HiShell）里执行**。agent 只输出这份序列并等用户回话，
 > **不要自己执行**。
@@ -399,20 +398,20 @@ hdc install <hap> --launch <bundle> EntryAbility
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| `缺少:node` / `缺少:设备客户端` | 工具链不可用 | 停下，告诉用户；不要写代码 |
+| `缺少:设备客户端` / `hdc-direct: node not found in PATH` | 桥目录没生成，或 PATH 上没有随包启动器要用的 `node` | 停下，告诉用户缺什么；不要写代码 |
 | `hdc: not found`（127） | 桥目录启动器或随包资产缺失 | 检查 `~/.zcode/bridge/bin/hdc`；报告 |
 | `hdc-direct: bundled runtime missing` | 打包没带随包客户端 | 报告；不要改用其它 hdc 二进制 |
 | `hdc list targets` 为空 | 没传目标 / hdcd 没监听 | `echo $ZCODE_HDC_TARGET`；带 `-t` 重试 |
-| `devecocli device list` 报 `No active devices.` | 没用桥目录启动器（绝对路径调了真 devecocli） | `command -v devecocli` 确认命中 `~/.zcode/bridge/bin` |
-| `COMMAND_LINE_TOOL_PATH is invalid: … missing required: node, ohpm, hvigor.` | CLT 变量指向了非 CLT 根 | 清掉该变量走启动器；或让 `DEVECO_CLI_CLT_PATH` 指向真实 CLT |
-| `Unsafe toolchain path: node resolves outside the toolchain root` | 镜像根与当前真实 CLT 不匹配（真实 CLT 升级后未重建）或镜像未生成 | 重启应用重建镜像；排障用 `ZCODE_OHOS_DEVECOCLI_REAL_CLT=1` |
+| `devecocli device list` 报 `No active devices.` | 设备子命令调真实 hdc 客户端，需要 hdc server，应用沙箱起不了 server（§2） | 设备操作改走随包 `hdc`/`hdc-direct`；不要在应用内自建 hdc server |
+| `COMMAND_LINE_TOOL_PATH is invalid: … missing required: node, ohpm, hvigor.` | CLT 变量指向了非 CLT 根（缺被校验的 node/ohpm/hvigor 入口） | 让 `COMMAND_LINE_TOOL_PATH` 指向完整的真实 CLT 根；或改用 hvigorw |
+| `Unsafe toolchain path: node resolves outside the toolchain root` | `COMMAND_LINE_TOOL_PATH` 指向的根里有路径 realpath 落到根外（指向了拷贝，或根不完整） | 核对变量指向用户真实 CLT 根（§2）；不要改用户环境迁就变量 |
 | `devecocli log --from <窗口>` 无输出 | 相对时间窗行为，与 hdc 转发无关 | 用 `devecocli log --tail N` 复核 |
 | 首次 `hdc` 弹「允许调试」 | 新密钥待授权 | 让用户点允许；密钥在 `~/.zcode/bridge/hdc/hdckey` |
 | `[Fail]` 连接超时 | 端口漂移 / 无线调试关闭 | 重读 `persist.hdc.port`；`tconn` 重连 |
 | `install` 报证书错误 | HAP 是 OpenHarmony 默认证书签的 | 向用户要华为签名材料；不要循环 |
 | `devecocli` 不存在 | 可选项缺失 | 用 node/npm 安装（先问用户），或改用 hvigorw |
-| node/hvigorw "permission denied" | 执行位缺失，或签名闸门拦截（`.codesign` 缺失/无效，见 §5） | 按 §5.1 判据判定；ZCodeX 侧按需原地签真实工具链 ELF（§5.2）；ZCodeX 侧也失败就停下报错并上报，并给出可在 HiShell 直接执行的命令序列（§5.3）；不要自行 chmod 或签用户文件 |
-| 应用里 execve 用户的 ELF 报 `Permission denied` / 退出码 126 | 签名闸门：`.codesign` 段缺失或段头无效（执行位满足也会被拒） | 按 §5.1 判据判定；ZCodeX 侧按需原地签真实工具链 ELF（§5.2）；ZCodeX 侧也失败就停下报错并上报，并给出可在 HiShell 直接执行的命令序列（§5.3）；不要自行 chmod、签用户文件或复制副本自签 |
+| node/hvigorw "permission denied" | 执行位缺失，或签名闸门拦截（`.codesign` 缺失/无效，见 §5） | 按 §5.1 判据判定；§5.2 只读检查后自行决定自签或走 §5.3 的用户会话路径；`chmod` 无济于事 |
+| 应用里 execve 用户的 ELF 报 `Permission denied` / 退出码 126 | 签名闸门：`.codesign` 段缺失或段头无效（执行位满足也会被拒） | 按 §5.1 判据判定；§5.2 只读检查后自行决定自签或走 §5.3 的用户会话路径；`chmod` 无济于事 |
 | ArkTS 报 `any`/对象字面量错误 | ArkTS 严格模式 | 显式类型；未使用 `catch {}` |
 | 安装成功但应用立刻退出 | HAP 未签名或构建模式不对 | 用 `*-signed.hap` 与 `--build-mode debug` |
 | `devecocli auth login` 打印链接后 `Error: Login failed` | 设备侧拉不起浏览器（devecocli 自身行为，没有可判读的错误码） | 把完整链接原样给用户 + 说明必须在本机打开；需要时重新 `auth login` 取新链接；不搁置登录 |
@@ -439,6 +438,6 @@ hdc install <hap> --launch <bundle> EntryAbility
 
 停下时给出四样东西：原始命令、原始报错、你已经确认的事实、需要用户做什么。
 
-**先用手边的排障手段**（用完再停）：镜像根下某个子命令异常 → `ZCODE_OHOS_DEVECOCLI_REAL_CLT=1 devecocli …`
-回到用户原环境复现一次，判断是镜像根的问题还是工具本身的问题；CLI 本身偏旧 → `devecocli update`。
-两者都会动到用户环境，先问用户。
+**先用手边的排障手段**（用完再停）：devecocli 行为可疑 → 先按 §2 的三条事实核对
+`COMMAND_LINE_TOOL_PATH` 与 `HOME` 的取值再复现一次，判断是环境取值的问题还是工具本身的问题；
+CLI 本身偏旧 → `devecocli update`（动用户环境，先问用户）。

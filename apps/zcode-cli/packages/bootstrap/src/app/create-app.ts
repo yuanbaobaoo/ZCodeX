@@ -60,6 +60,7 @@ import {
   isTextLikePreviewPayload,
   resolveZCodeRuntimeEnv,
 } from "@zcode/shared";
+import { resolveOhosBrokerShellSelection } from "./ohos-agent-shell-selection.js";
 import {
   ZCODE_ATTACHMENT_FAULT_CODES,
   ZCodeAttachmentFaultError,
@@ -677,23 +678,11 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
     let initialShellSelectionPromise: Promise<ExecutionShellSelection> | undefined;
     const resolveInitialShellSelection = (): Promise<ExecutionShellSelection> => {
       initialShellSelectionPromise ??= (async () => {
-        // OHOS：Agent Bash 统一走 broker wrapper（内部再执行 /usr/bin/zsh -ilc），
-        // 不被 Host 的 integratedTerminalShell（bash）覆盖。路径是 Main 固定写入的
-        // 应用沙箱文件；env 可能被 CLI 的 sanitize 丢掉，所以以文件存在为准。
-        const brokerShell =
-          (options.env ?? process.env).ZCODE_OHOS_AGENT_SHELL?.trim() ||
-          (existsSync("/data/storage/el2/base/files/zcode-terminal/zsh")
-            ? "/data/storage/el2/base/files/zcode-terminal/zsh"
-            : undefined);
+        // OHOS：Agent Bash 统一走 broker exec 通道的虚拟 shell（impl-03 §9），
+        // 不被 Host 的 integratedTerminalShell（bash）覆盖。
+        const brokerShell = resolveOhosBrokerShellSelection(options.env ?? process.env);
         if (brokerShell) {
-          return {
-            id: "ohos-broker-zsh",
-            label: "zsh (OHOS terminal broker)",
-            path: brokerShell,
-            dialect: "posix",
-            source: "auto-detected",
-            display: { name: "zsh" },
-          } satisfies ExecutionShellSelection;
+          return brokerShell;
         }
         return (
           (await options.resolveInitialBashShellSelection?.()) ??

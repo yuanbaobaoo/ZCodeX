@@ -11,7 +11,6 @@ import {
   type OfficialPluginCacheRetryBudget,
   writeTextFileAtomicallyWithRetry,
 } from "./official-plugin-cache-fs.js";
-import { probeOhosSpawnableNode } from "./mcp-node-fallback.js";
 
 type SeaModule = typeof import("node:sea");
 
@@ -24,25 +23,17 @@ export async function createBundledMcpRuntimeConfig(input: {
   rootPath: string;
   timeoutMs?: number;
 }): Promise<McpServerConfig | undefined> {
-  // OHOS 真机（impl-04/impl-07）：bundle 树 ELF 无执行位，spawn process.execPath 必 EACCES；
-  // 探测到可执行 node（真实 exec 试跑）时直接 `node server.js`，跳过 plugin-host 分派。
-  // 直启分支不需要 plugin-host 前缀 args，因此不受 argv 缺失影响。
-  const probe = await probeOhosSpawnableNode({ fallbackExecPath: process.execPath });
-  const spawnCommand = probe.execPath;
-  // 探测不到可执行的 node 时不回落 electron stub：那会把失败报成误导性的
-  // `spawn …/electron EACCES`。命令改用被拒候选的真实路径（没有候选时用 PATH 里的
-  // node 名），让 spawn 错误直接点名那个文件；原因见探测日志（impl-07）。
-  const command = spawnCommand ?? probe.rejected[0]?.path ?? "node";
-  const directNode = spawnCommand === undefined || spawnCommand !== process.execPath;
-  const hostPrefixArgs = directNode ? [] : officialPluginHostPrefixArgs();
+  // 与桌面同一形态：command = process.execPath + plugin-host 前缀。OHOS 上 spawn 拦截把
+  // 这个形态转成 agent 线程内的 Worker 伪子进程（impl-03 §1），ZCodeX 不找外部 node。
+  const hostPrefixArgs = officialPluginHostPrefixArgs();
   if (!hostPrefixArgs) return undefined;
   const serverPath = join(
     input.rootPath,
     ...(input.relativeServerPath ?? MCP_SERVER_RELATIVE_PATH),
   );
   return {
-    args: directNode ? [serverPath] : [...hostPrefixArgs, serverPath],
-    command,
+    args: [...hostPrefixArgs, serverPath],
+    command: process.execPath,
     cwd: input.cwd,
     env: {
       ...input.env,
@@ -76,11 +67,9 @@ export async function writeOfficialPluginRuntimeManifest(
   // 把 seed 流程整个阻断，连带 listZCodeSkills 拉不出 plugin skill。
   if (manifest.mcpServers === undefined) return;
   const mcpServers = asRecord(manifest.mcpServers);
-  // OHOS 直启分支同理：命中可执行 node 时不需要 plugin-host 前缀。
-  const probe = await probeOhosSpawnableNode({ fallbackExecPath: process.execPath });
-  const spawnCommand = probe.execPath;
-  const directNode = spawnCommand === undefined || spawnCommand !== process.execPath;
-  const hostPrefixArgs = directNode ? [] : officialPluginHostPrefixArgs();
+  // 与桌面同一形态：command = process.execPath + plugin-host 前缀；OHOS 上由 spawn 拦截
+  // 转成 Worker 伪子进程。缓存里的旧形态入口靠本函数的重写恢复（幂等）。
+  const hostPrefixArgs = officialPluginHostPrefixArgs();
   if (!hostPrefixArgs) return;
 
   // 保留对其他历史 official plugin MCP 的通用重写；zcode-cua 当前是 skill/SDK-only，
@@ -101,18 +90,12 @@ export async function writeOfficialPluginRuntimeManifest(
     ) {
       throw new Error("Official plugin manifest has invalid MCP server args.");
     }
-    // OHOS 真机（impl-04/impl-07）：同 createBundledMcpRuntimeConfig——exec process.execPath
-    // 必 EACCES；探测到可执行 node 时直接 `node server.mjs`，跳过 plugin-host 分派。
-    // 探测失败时不覆盖用户声明的命令，也不塞 electron stub：保留 manifest 里的命令
-    // （通常是 PATH 里的 node），失败原因见探测日志。
-    if (spawnCommand) mcpServer.command = spawnCommand;
+    mcpServer.command = process.execPath;
     // 文档插件使用 dist/server.mjs；统一覆盖成 dist/mcp/server.js 会导致启动失败。
-    mcpServer.args = directNode
-      ? serverArgs.map((arg) => arg.replaceAll("${ZCODE_PLUGIN_ROOT}", input.rootPath))
-      : [
-          ...hostPrefixArgs,
-          ...serverArgs.map((arg) => arg.replaceAll("${ZCODE_PLUGIN_ROOT}", input.rootPath)),
-        ];
+    mcpServer.args = [
+      ...hostPrefixArgs,
+      ...serverArgs.map((arg) => arg.replaceAll("${ZCODE_PLUGIN_ROOT}", input.rootPath)),
+    ];
     mcpServer.env = {
       ...mcpServerEnv,
       // 桌面打包态的 process.execPath 是 ZCode Helper。

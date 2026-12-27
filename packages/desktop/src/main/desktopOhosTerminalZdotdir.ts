@@ -51,7 +51,7 @@ function shimPrelude(fileName: string, shimDir: string): string[] {
 
 // 登录 shell 的最后一个启动文件（`-il` 与 `-ilc` 都会读）：用户 rc 跑完后把桥目录去重、前置
 // 到 PATH 最前，再把 ZDOTDIR 还原成用户的值并清掉垫片辅助变量。桥目录同时提供 `hdc`、
-// `hdc-direct`、`devecocli` 与 `ssh`/`scp`，前置后终端里这些名字都命中应用生成物。
+// `hdc-direct` 与 `ssh`/`scp`，前置后终端里这些名字都命中应用生成物。
 function shimLoginTail(bridgeBinDir: string): string[] {
   return [
     "# 登录 shell 的最后一个启动文件：用户 rc 之后前置桥目录，再还原 ZDOTDIR。",

@@ -2241,11 +2241,6 @@ exceptions:
     paths:
       - apps/zcode-cli/packages/adapters/src/exec/ohos-file-access-env.ts
     reason: OHOS 平台薄适配（specs/ohos-port/impl/impl-04）：每次工具子进程 spawn 前现场读 ArkTS 写的全盘授权桥文件，使全盘位不冻结在会话创建时的 env 快照上；只读平台事实、不承载业务语义，接管整个 adapters 包不在本次范围内。
-  - id: ohos-toolchain-self-sign
-    rule: unmanaged-new-file
-    paths:
-      - packages/services/src/ohos/ohosSignedToolchain.ts
-    reason: OHOS 工具链 ELF 的按需原地自签（specs/ohos-port/impl/impl-07「工具链 ELF 的按需原地自签」）：只读的 selfsign --check 作判据，判据不通过就在同目录临时文件上完成签名并原子替换回真实文件，状态按真实文件的 size + mtime 记新鲜度。平台薄适配、不承载业务状态，除候选工具链 ELF 外不写用户环境的其它文件；接管整个 services 包不在本次范围内。
   - id: background-exec-watchdog
     rule: unmanaged-new-file
     paths:
@@ -2256,8 +2251,7 @@ exceptions:
     paths:
       - packages/desktop/src/main/desktopOhosTerminalBroker.ts
       - packages/desktop/src/main/desktopOhosTerminalZdotdir.ts
-      - packages/desktop/src/main/desktopOhosTerminalNodeRuntime.ts
-    reason: OHOS 终端 broker 的平台薄适配（specs/ohos-port/impl/impl-03 §9、impl-07）：Main 只启动用户 Node 的 broker 子进程并转发 MessagePort，broker 持有系统 /usr/bin/zsh，Host 仍是终端服务所有者；Node 运行时候选解析（CLT 根下的 node → PATH 上的 node）只读平台事实，不承载业务状态；ZDOTDIR 垫片（生成与开关判据）只负责让登录 shell 在用户 rc 之后把桥目录前置到 PATH，不改用户 rc。接管整个 desktop main 目录不在本次范围内。
+    reason: OHOS 终端 broker 的平台薄适配（specs/ohos-port/impl/impl-03 §9、impl-07）：Main 用 Worker 线程跑 broker（只用 Electron 内置 Node，没有运行时候选查找），broker 持有系统 /usr/bin/zsh 并开 exec 通道供 Agent Bash 使用，Host 仍是终端服务所有者；ZDOTDIR 垫片（生成与开关判据）只负责让登录 shell 在用户 rc 之后把桥目录前置到 PATH，不改用户 rc。接管整个 desktop main 目录不在本次范围内。
   - id: ohos-service-platform-helpers
     rule: unmanaged-new-file
     paths:
@@ -2455,6 +2449,10 @@ exceptions:
       - apps/zcode-cli/packages/adapters/src/mcp/node-fallback.ts
       - apps/zcode-cli/packages/bootstrap/src/app/mcp-node-fallback.ts
     reason: 桌面 Electron Node 下 stdio MCP 的 node/npm/npx 回退（apps/zcode-cli/docs/design/v2/mcp-node-fallback.md）。adapters 文件只负责 shim 目录与子进程 env 合并，经 CreateMcpAdapterOptions.nodeFallback 注入；bootstrap 文件只判定 Electron 并给出随包 npm 候选目录。两者同属未受管的 zcode-cli，接管 adapters/mcp 或 bootstrap/app 需要单独的模块边界整理。
+  - id: ohos-agent-shell-selection-unmanaged-file
+    rule: unmanaged-new-file
+    paths: [apps/zcode-cli/packages/bootstrap/src/app/ohos-agent-shell-selection.ts]
+    reason: 鸿蒙 Agent Bash 的 shell 选择（specs/ohos-port/impl/impl-03「终端」）：SHELL 指向终端 broker exec 通道的虚拟 shell 标识，env 被清洗时按 broker 端口文件存在回落。纯函数、无状态，与同目录的 mcp-node-fallback 同属未受管的 bootstrap/app；接管该目录需单独的模块边界整理。
   - id: workflow-unrecognized-code-cap-unmanaged-edit
     rule: unmanaged-new-file
     paths: [apps/zcode-cli/packages/adapters/src/model/workflow-model-failure-policy.ts]

@@ -11,14 +11,21 @@
 HAP（io.github.yuanbaobaoo.zcodex）
  └─ main（Electron main，ArkTS EntryAbility 拉起）
      ├─ renderer / GPU（Chromium 子进程，XComponent 内 web 内容）
-     ├─ terminal broker（用户 CLT Node 普通子进程，持有 /usr/bin/zsh -il）
-     └─ NodeService host（appspawn 拉起，不继承 main env）
+     ├─ terminal broker（main 进程内的 Worker 线程，持有 /usr/bin/zsh -il 与 -ilc）
+     └─ NodeService host（系统 nativespawn 守护拉起，不继承 main env）
          ├─ host 服务（会话/任务索引/存储）
          │   └─ agent CLI = 进程内 Worker（worker_threads 跑 zcode.cjs）
+         │       └─ Agent Bash = 同线程内的 broker exec 通道客户端（无独立进程）
          └─ 终端会话经 MessagePort 转发给 terminal broker（Host 不持有 shell）
 
      :cua（CuaHelperAbility，按需拉起）= CUA 执行端，见 impl-06
 ```
+
+main 与 NodeService 由不同拉起方启动：main 由 ArkTS `EntryAbility` 拉起，NodeService 由系统
+`nativespawn` 守护拉起（其 `/proc/self/exe` 是 `/system/bin/nativespawn`）。两者带同一
+SELinux label（debug 装机为 `u:r:develop_tools_debug_hap:s0`），挂载视图却不同——main 视图里
+`/usr/bin` 是已填充的真实目录，NodeService 视图里是 0411 空挂载；差别只在拉起者，以及随之
+而来的 `/usr/bin` 是否被填充。
 
 ## 适配点
 
@@ -33,6 +40,28 @@ HAP（io.github.yuanbaobaoo.zcodex）
 - 注意：worker 的 `exit` 在 stdout 异常关闭时可能不触发，进程回收不能只靠它。transport 异常关闭
   时只落 warn（带帧长度与哈希，不落原始帧内容），worker 的 stderr 实时落 serviceLogger
   （`packages/services/src/zcode-agent/`）。
+- **ZCodeX 自己的 Node 子进程是 agent 线程内的 Worker 伪子进程**（`shared/ohosSpawnCompat.ts` 的
+  spawn 拦截，随 `--require ohos-node-compat.cjs` 预加载装在活的 `child_process` 模块对象上；
+  bundle 里所有 spawn 调用点都在调用时从该对象取值）：`command === process.execPath` 且
+  args 命中三种形态之一时，spawn 转成同线程内的 `worker_threads` 伪子进程，不 exec 任何
+  bundle 树 ELF（impl-04）。三种形态：(a) `[绝对路径 .js/.cjs/.mjs 入口, 参数…]`——官方/内置
+  stdio MCP server（plugin-host 前缀 `[zcode.cjs, __zcode-plugin-host, server]`）与
+  dynamic-workflow 沙箱入口都是它；(b) `[--input-type=module|commonjs] --eval <源码> [-- 参数…]`——
+  script/dynamic workflow 子进程；(c) 前 (a)/(b) 带 agent Worker 会下发的 Node 选项
+  `--no-warnings`、`--require/-r`（转 Worker execArgv）、`--max-old-space-size=N`
+  （转 `resourceLimits.maxOldGenerationSizeMb`）。未命中的形态原样放行真 spawn，按平台现状失败，
+  不静默模拟；拦截只认 `process.execPath`，用户环境里的 node/命令一律原样执行，无兜底 shim。
+- 伪子进程契约：`spawnfile`/`spawnargs`/`stdin`/`stdout`/`stderr`/`exit`/`close`/`kill` 与真
+  ChildProcess 对齐（stdio 用 parentPort 消息桥接，exit 先于 close，kill 按信号语义收尾）；
+  `pid` 恒为 undefined（线程没有进程身份，按 pid 的进程树终止/负 pgid 信号路径自然落空）；
+  线程内 `process.argv = [execPath, …argv]`、env 恰为 spawn options.env、`process.cwd()` 返回
+  请求的 cwd 而 `process.chdir()` 只更新该值——Worker 线程不能真 chdir，相对路径的真实文件
+  访问仍落在宿主进程 cwd（已知限制）；`process.exit(code)` 的语义是投递退出消息并由父线程
+  terminate 收口（真 `process.exit` 在 Worker 线程会连 Host 一起杀），未捕获异常/未处理拒绝走
+  同一退出路径（退出码 1）；入口顶层跑完后 parentPort unref，无常驻句柄的线程自然排空退出
+  （exit 码随 `process.exitCode`），server 类入口靠自己的句柄常驻。崩溃隔离只有 JS 异常这一层：
+  线程内硬崩（native crash）仍是进程级。`node_repl` 每个执行格子的 Worker（Worker 内再建
+  Worker）在此形态下正常工作（真机实证）。
 
 ### 2. seccomp 拒绝 io_uring
 
@@ -79,11 +108,9 @@ HAP（io.github.yuanbaobaoo.zcodex）
   （`<sandboxBase>/.zcode`）下，相对路径的解析基准也必须在沙箱内。
 - 可读判据只有一条：`accessSync(realHome, R_OK | X_OK)`（`services/ohos/ohosUserShellEnv.ts` 的
   `isOhosRealHomeReadable`）。它只决定「能不能读」，不决定数据根落点。
-- HOME 的注入面只有一处例外：devecocli 启动器在自己 exec 之前把 `HOME` 指向真实 home
-  （真实 home 可读时），让 devecocli 读到它自己的登录态与签名材料
-  （[impl-07](impl-07-设备通道与调试.md) 「devecocli 的 HOME」）。该注入只作用于 devecocli 进程；
-  应用自身数据根、终端与 agent Bash 的 `HOME` 恒为应用沙箱。
-- 落点清单（全部在沙箱内）：`bridge/bin`、`bridge/devecocli-clt`、`bridge/hdc`、`bridge/toolchain-sign-state.json`、
+- HOME 的注入面没有例外：应用自身数据根、终端与 agent Bash 的 `HOME` 恒为应用沙箱；
+  用户工具（如 devecocli）要读真实登录态时，由 agent 按内置 skill 的配方自带 `HOME` 取值。
+- 落点清单（全部在沙箱内）：`bridge/bin`、`bridge/hdc`、
   `v2/ohos-login-env.json`、`v2/ohos-terminal-shell`、`tmp`、`v2/credentials.json` 与私钥回退文件。
 - 真实 home 里的既有文件（用户的 `.zcode`、`.harmony`、`.ssh/config`、rc 等）应用只读不写：
   用户目录里 hdc 客户端的默认状态目录 `~/.harmony` 里的状态文件复制进沙箱，源文件保留在原处。
@@ -123,7 +150,7 @@ HAP（io.github.yuanbaobaoo.zcodex）
 - 应用（main）：采集落盘成功后，把同一份快照再应用进 main 的 `process.env`，写入路径与引导注入
   同一条（`applyOhosUserShellEnvToProcessEnv`）。引导期快照尚未落盘时 main 只有桥目录 PATH，
   回灌之后 main 的 PATH 才含用户目录、`DEVECO_CLI_CLT_PATH` 才在 env 里；终端 broker 与
-  Agent Bash 的 Node 解析都依赖它。
+  main 域子进程的基线 env 据此带上用户环境。
 - 时序：main 在首个 Host spawn 前等快照落盘（`awaitRuntimeEnvReady`，4s 超时）。采集只在 main
   做：host 视图里没有 `/usr/bin/zsh`，而 main 的异步 spawn 不会触发 clone3 SIGSYS。
 
@@ -148,61 +175,60 @@ host 引导 ── 有快照：PATH 整体替换 + 用户键覆盖；无快照�
 ### 8. shebang 解释器按视图可见：exec shim 改写 shebang
 
 - 约束：`/usr/bin` 的可见性随进程视图而变（真机实测）。
-  - **agent Bash 与 broker 终端会话**（appspawn 域）：`/usr/bin` 是已填充的真实目录，`/usr/bin/env`
+  - **agent Bash 与 broker 终端会话**（appspawn 视图）：`/usr/bin` 是已填充的真实目录，`/usr/bin/env`
     可执行，`/bin/sh` 存在且可执行。
   - **普通 `hdc shell` 视图**（uid 2000）：`/usr/bin` 不可列，`/usr/bin/env` 不可执行，`/bin/sh`
     存在且可执行。
-  - **nativespawn 域**（Renderer / NodeService / Host）：`/usr/bin` 是 0411 空挂载，readdir 报 EACCES。
+  - **nativespawn 视图**（Renderer / NodeService / Host）：`/usr/bin` 是 0411 空挂载，readdir 报 EACCES。
     包管理器装的 shim 脚本（`#!/usr/bin/env node`）的解释器只在部分视图下存在。
 - 做法：host 引导注入 `LD_PRELOAD=<bundle libs>/libzcode_exec_shim.so`（`native/ohos-exec-shim`），
   Bash / MCP / 插件子进程执行脚本时，把缺失解释器的 shebang 改写为 `/bin/env …` 交给 PATH 解析。
-- 说明：解释器存在时透明（appspawn 域的 `/usr/bin/env` 直接命中）。
+- 说明：解释器存在时透明（appspawn 视图的 `/usr/bin/env` 直接命中）。
 
 ### 9. 终端：Main 起 broker，broker 持有系统 zsh
 
-- 约束：nativespawn 域（Renderer / NodeService / Host）没有 `/usr/bin`，也禁止 exec 非系统
-  ELF；Host 是 utility 进程，看不到 `/usr/bin`、也不能 forkpty；appspawn 域（main 与它的普通
-  子进程：终端 broker、agent Bash 的 shell 链）有系统 `/usr/bin/zsh`，但产品明确否决由 Main
-  托管 zsh（终端服务所有者仍是 Host）。
-- 做法：main 用**用户 Node 运行时**拉起普通子进程 `ohos-terminal-broker.mjs`。运行时候选按
-  优先级排列：CLT 根下的 `tool/node/bin/node` → `node/bin/node`（CLT 根来自 env 的
-  `DEVECO_CLI_CLT_PATH` → env 的 `COMMAND_LINE_TOOL_PATH` → 登录 shell 快照文件里的
-  `DEVECO_CLI_CLT_PATH`），再是 PATH 上逐目录的 `node`。快照是用户环境的唯一来源（快照 v3 注入
-  main/host 的 `process.env`），冷启动阶段 main 的 env 里还没有这两个变量时按快照文件解析，
-  不等下一次启动。候选逐个**真实 exec 试跑**：能真正起进程才算可执行——执行位（`X_OK`）不作为
-  判据，平台按签名或脚本形态拒绝 exec 时执行位照样是 0755；试跑失败时 `spawn` 的 `error` 事件
-  带平台给的真实原因（`EACCES` 等），据此判为不可执行并回退到下一个候选，CLT 根下的 node 不可
-  执行时用 PATH 上可执行的 node 启动 broker 脚本。broker 持有
-  `/usr/bin/zsh -il`，用 `ohos-pty` JSON 行协议在 stdio 上提供服务。Host 仍是终端服务所有者，
-  经专用 MessagePort 与 broker 通信（`createOhosPtyRelayClient`）。broker 另开一个 loopback
-  TCP exec 通道供 Agent Bash 使用：沙箱 wrapper 把 `-c/-lc` 转成 broker 的 `zsh -ilc`，
-  `SHELL` 指向该 wrapper。
-- wrapper 产物：应用沙箱 `zcode-terminal/zsh`（`#!/bin/sh` 启动器）与同目录
-  `zcode-terminal/zsh.js`（Node body，连 broker 的 exec 通道）。启动器不写死 Node 路径，每次执行
-  时按当前环境解析：① `DEVECO_CLI_CLT_PATH` → ② `COMMAND_LINE_TOOL_PATH`（两者都按
-  `tool/node/bin/node` → `node/bin/node` 取）→ ③ 按 PATH 上的 `hdc`/`ohpm`/`hvigorw` 反推 CLT 根
-  （跳过 `*/.zcode/bridge/*` 与 `*/data/storage/*`，再用 `node/bin/node`、`ohpm/bin/pm-cli.js`、
-  `hvigor/bin/hvigorw.js`、`sdk/default/openharmony/toolchains/hdc`、`sdk/` 五项校验确认）→
-  ④ PATH 上逐目录找 `node`。每个候选都按**真实 exec 试跑**判定（能起进程才算可执行，执行位不作为
-  判据）：CLT 根下的 node 不可执行时回退到 PATH 上的 `node`，不直接 exec 不可执行的候选；
-  候选存在但都不可执行时 stderr 报 `node runtime exists but is not executable: <候选路径> (<原因>)`，
-  一个候选都没有时 stderr 报 `node runtime not found`，两种情况都 `exit 127`。
-- wrapper 的 argv 契约：最后一个 argv 是要执行的命令，启动器把全部 argv 原样透传给 `zsh.js`
-  （`zsh.js` 按同一契约取最后一个 argv）。终端侧仍是 broker 持有真正的 `/usr/bin/zsh`。
-- 依赖：**Node 运行时是用户提供的**，不是随包保证。候选按上面三个来源解析 CLT 根、再取 PATH 上的
-  `node`；一个候选都没有时明确 `spawn-failed`（终端提示失败、Agent Bash 报错），
-  main 日志给出 `CLT Node not found; terminal broker unavailable (set DEVECO_CLI_CLT_PATH)`，
-  **不回退 Main 托管 zsh**。wrapper 启动器的 Node 解析发生在 Agent 侧、与 broker 进程的运行时相互
-  独立：CLT 升级或移动后，Agent Bash 下一次执行重新解析即可恢复，不需要重启应用。
-- 失败路径：broker 的每次 `spawn` 都挂 `error` 监听，失败只转成日志与状态，**不冒泡成主进程未
-  捕获异常**（未捕获异常会让 Electron 弹错误框，工作区服务随之退出）。候选都不可执行时 broker
-  保持不可用状态：终端请求收到 `ohos-pty/spawn-failed`，消息形如 `OHOS terminal broker runtime
-unavailable (node runtime exists but is not executable: <候选路径> (EACCES: spawn <候选路径>
-EACCES))`；Host 仍是终端服务所有者，不因 broker 起不来而退出。
-- 代码：`desktopOhosTerminalBroker.ts`（起 broker / 写 wrapper / 附着 MessagePort）+
-  `ohosTerminalPty.ts`（Host 侧协议与客户端）。模拟器上 `shouldAttachOhosTerminalBroker()`
-  为 false（`isOhosEmulatorRuntime`），即模拟器没有终端 broker。
-- 说明：Main 在引导阶段写好 broker 脚本（数据根 `terminal/ohos-terminal-broker.mjs`）和 Agent Bash 的 wrapper 产物（应用沙箱 `zcode-terminal/zsh` + `zcode-terminal/zsh.js`，因为 Host/Agent 与 Main 的 uid 不同，用户 home 下的脚本可能不可执行），每次启动按当前环境重建、内容一致不重写，幂等。wrapper 目录里只保留这两个产物：单个 `zsh` 的形态被识别并清掉后按新形态重建。
+- 约束：nativespawn 视图（Renderer / NodeService / Host）没有 `/usr/bin`，也禁止 exec 非系统
+  ELF；Host 是 utility 进程，看不到 `/usr/bin`、也不能 forkpty；appspawn 视图（main 进程与
+  agent Bash 的 shell 链）有系统 `/usr/bin/zsh`，而终端服务所有者仍是 Host。
+- 做法：main 用 `node:worker_threads` 把 `ohos-terminal-broker.mjs` 跑成自己进程里的
+  Worker 线程（`stdin`/`stdout`/`stderr` pipe 形态）。broker 线程与 main 共享同一进程和挂载
+  视图，因此能看到系统 `/usr/bin/zsh`；它只用 Electron 内置的 Node 运行时，没有运行时候选
+  查找。broker 用 `ohos-pty` JSON 行协议在 Worker 的 stdin/stdout 管道上提供服务，main 把行
+  转发给专用 MessagePort；Host 经它与 broker 通信（`createOhosPtyRelayClient`）。broker 另开
+  一个 loopback TCP exec 通道供 Agent Bash 使用：端口写在应用沙箱
+  `zcode-terminal/broker-port.txt`，客户端发一行 JSON
+  `{type:"exec",command,cwd,env}`，broker 依次回 `{type:"spawned",pid}`（zsh 起来后的真实 pid）、
+  `{type:"data",data}`（stderr 已并入 stdout）与最后的 `{type:"exit",code}`。
+- Agent Bash 没有 wrapper 进程：`SHELL` 的值是 broker exec 通道的虚拟 shell 标识
+  `ohos-broker-zsh`（main 在 fork Host 前写进 `ZCODE_OHOS_AGENT_SHELL`，并随 Host env 进
+  agent 的 `SHELL`）。agent 在自己的 Worker 线程内拦截这个标识的 `spawn`
+  （`shared/ohosSpawnCompat.ts`，经 `--require ohos-node-compat.cjs` 预加载装在活的
+  `child_process` 模块对象上），把它变成同线程内的 exec 通道客户端：执行适配器拿到的
+  「子进程」是进程内对象（stdin 不转发、stdout 收 data 帧、`pid` 在 broker 回 `spawned` 帧
+  之前为空），真正的命令是 broker 线程 spawn 的 `zsh -ilc` 子进程，位于 main 进程。
+  spawn 的最后一个 argv 是命令；stdio 的三种形态（pipe / `ignore` / 数值 fd，Bash 合并输出
+  走数值 fd）都有对应处理，数值 fd 按 `/proc/self/fd` 重新 open 出自有副本，不关闭传入的 fd。
+- 停止语义：适配器的停止（15 分钟无输出看门狗、用户停止、适配器关闭，同一条路径）对这个
+  进程内对象 `kill()`——销毁 exec 通道的 socket；broker 侧对「命令还在跑就对端消失」的
+  socket 回 SIGTERM、2s 后仍活着再 SIGKILL。broker 回过 `spawned` 帧之后，适配器的进程树
+  信号（`process.kill(-pid)` 落空回退单 pid、`ps -A -o pid= -o ppid=` 的后代枚举）直接打到
+  命令进程；任务结算不等退出（143/137），与真子进程语义一致。
+- exec 通道的失败路径：端口文件在时限（约 50 × 50ms）内没出现、connect 失败或 broker 在
+  exit 帧之前断开时，拦截侧把原因写进 stderr 并以 127（或 1）退出；不产生未处理的
+  `error` 事件，也不悬挂。
+- 依赖：ZCodeX 自身组件只使用 Electron 内置的 Node 运行时，broker 是 main 进程内的
+  Worker 线程，Agent Bash 的执行链是进程内对象加 broker 的 `zsh -ilc`，不查找外部 Node、
+  没有运行时候选兜底；broker 起不来时走既有的 unavailable 路径（终端请求收到
+  `ohos-pty/spawn-failed`），**不回退 Main 托管 zsh**。
+- 失败路径：Worker 的 `error` 与早退 `exit` 都只转成日志与状态，**不冒泡成主进程未捕获异常**
+  （未捕获异常会让 Electron 弹错误框，工作区服务随之退出）。broker 不可用时终端请求收到
+  `ohos-pty/spawn-failed`，消息形如 `OHOS terminal broker runtime unavailable (…)`；Host 仍是
+  终端服务所有者，不因 broker 起不来而退出。
+- 代码：`desktopOhosTerminalBroker.ts`（起 broker / 附着 MessagePort / 设 Agent Bash 的
+  `SHELL`）+ `ohosTerminalPty.ts`（Host 侧协议与客户端）+
+  `shared/ohosSpawnCompat.ts`（Agent 侧 spawn 拦截与 exec 通道客户端）。模拟器上
+  `shouldAttachOhosTerminalBroker()` 为 false（`isOhosEmulatorRuntime`），即模拟器没有终端 broker。
+- 说明：Main 在引导阶段写好 broker 脚本（数据根 `terminal/ohos-terminal-broker.mjs`），每次启动按当前环境重建、内容一致不重写，幂等；同一份脚本的源镜像在 `packages/desktop/scripts/ohos-terminal-broker.ts`，两处保持一致。
 - 应用内终端的 PATH 钉扎：broker 在 `-il`/`-ilc` 两处 spawn 的 env 里设 `ZDOTDIR=<垫片>` 与
   `ZCODE_OHOS_REAL_ZDOTDIR`；垫片（应用沙箱 `zcode-terminal/zdotdir/`，main 按当前桥目录重建）
   逐个启动文件接力：用户的 `.zshenv`/`.zprofile`/`.zshrc`/`.zlogin` 照常执行（期间看到真实
@@ -257,7 +283,8 @@ EACCES))`；Host 仍是终端服务所有者，不因 broker 起不来而退出�
   spawn，改用配置文件解析结果。
 - 硬约束：OHOS 的 main 进程禁止同步 `child_process`（`spawnSync`、
   `process.binding("spawn_sync")`、executor 同步路径）；异步 `spawn` 只允许已登记的登录 shell
-  采集和终端 broker。新增调用点先判断平台，再登记到
+  采集路径，终端的 zsh 由 main 进程内的 broker Worker 线程异步 spawn（broker 脚本内嵌在
+  `desktopOhosTerminalBroker.ts`，guard 登记条目覆盖该文件）。新增调用点先判断平台，再登记到
   `packages/desktop/test/desktopMainChildProcessGuard.test.ts`。
 
 ### 14. 没有 `node:sqlite`，用自有 NAPI 绑定

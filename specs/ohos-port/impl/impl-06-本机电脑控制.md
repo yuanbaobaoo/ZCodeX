@@ -232,39 +232,39 @@ CUA 的每一层都经由 `mcp__node_repl__js`；该工具缺席时，技能加�
 
 ### 12.1 症状速查
 
-| 症状                                                   | 根因                                                                        | 处置                                                                                                                                 |
-| ------------------------------------------------------ | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| MCP 面板全红「MCP 进程启动失败」，`ps` 无 `server.mjs` | bundle 树 ELF 无执行位 → `execve` EACCES                                    | 运行时用 `resolveOhosSpawnableNodeExecPath` 解析可执行 node                                                                          |
-| 会话工具面无 `mcp__node_repl__js`（面板可能绿）        | ① 同上；② MCP 服务器启动晚于本轮工具表生成                                  | ① 由 `resolveOhosSpawnableNodeExecPath` 处理；② 下一轮 `initializeMcp` 会补注册；持续缺失按 §12.2 取证                               |
-| Agent 在 Bash 里翻 socket、自造 bridge                 | 没拿到 `mcp__node_repl__js`，退化为旁路探索                                 | 拿到 `mcp__node_repl__js` 后即恢复；别按它猜的路径排查                                                                               |
-| 开关能开，但会话里没有 `agent.computerUse` 工具        | 插件未启用，或 `node_repl` 宿主没注册（Browser Use 与 Computer Use 都关时） | 查插件启用态与 `ps` 里的 `server.mjs`；见本文 §2                                                                                     |
-| 截图 `unavailable`                                     | 权限被撤销 / 截屏 API 失败                                                  | 查 `checkScreenCapturePermission` 日志                                                                                               |
-| 录屏 0 帧                                              | 截屏失败 / 权限撤销                                                         | 先验证单张截图；帧流复用截屏权限                                                                                                     |
-| CUA 报 "runtime bridge is unavailable"                 | ① runtime 标记被 env 清洗；② broker UDS 落真实 home 被拦                    | 由 `ZCODE_OHOS_CUA_RUNTIME` + `ZCODE_OHOS_SOCKET_DIR` 保证                                                                           |
-| 模型说 "no window bound"，转去 `list_windows`          | `list_apps` 只给内置候选（公开 SDK 无法枚举应用）                           | `list_apps` 标注「非完整列表」与 `hdc-direct shell 'bm dump -a'` 的查法；`get_app_state({app_ref:{bundle_id}})` 按包名绑定并透明拉起 |
-| 文本没进输入框                                         | 输入法吞掉粘贴键或键注入                                                    | 看 `type` / `paste` 回执的 `landed`：`not_detected` 已用原始键通道兜底；非 ASCII 报 `input_not_delivered`                            |
-| 应用启动后开关仍 ON、权限其实已撤销                    | 插件启用态持久化                                                            | `useOhosCuaPermissionReconcile` 启动回收（见本文 §3）                                                                                |
-| CUA 首次调用超时 / `helper_unavailable`                | `:cua` 没被拉起，或 token 未生成                                            | 看 `start.request` 是否被消费、`CuaHelperAbility onCreate` 与 `bridge ready`                                                         |
+| 症状                                                                 | 根因                                                                                | 处置                                                                                                                                 |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| MCP 面板全红「MCP 进程启动失败」，hilog 有 `spawn …/electron EACCES` | 拦截没生效：spawn args 未命中 Worker 伪子进程的三种形态（impl-03 §1），落到真 spawn | 对照 hilog `[ohos-spawn] node child in worker` 是否出现；查 args 前缀里的 Node 旗标是否都被 honour                                   |
+| 会话工具面无 `mcp__node_repl__js`（面板可能绿）                      | ① 同上；② MCP 服务器启动晚于本轮工具表生成                                          | ① 由 Worker 伪子进程形态处理；② 下一轮 `initializeMcp` 会补注册；持续缺失按 §12.2 取证                                               |
+| Agent 在 Bash 里翻 socket、自造 bridge                               | 没拿到 `mcp__node_repl__js`，退化为旁路探索                                         | 拿到 `mcp__node_repl__js` 后即恢复；别按它猜的路径排查                                                                               |
+| 开关能开，但会话里没有 `agent.computerUse` 工具                      | 插件未启用，或 `node_repl` 宿主没注册（Browser Use 与 Computer Use 都关时）         | 查插件启用态与 hilog 的 `node child in worker`；见本文 §2                                                                            |
+| 截图 `unavailable`                                                   | 权限被撤销 / 截屏 API 失败                                                          | 查 `checkScreenCapturePermission` 日志                                                                                               |
+| 录屏 0 帧                                                            | 截屏失败 / 权限撤销                                                                 | 先验证单张截图；帧流复用截屏权限                                                                                                     |
+| CUA 报 "runtime bridge is unavailable"                               | ① runtime 标记被 env 清洗；② broker UDS 落真实 home 被拦                            | 由 `ZCODE_OHOS_CUA_RUNTIME` + `ZCODE_OHOS_SOCKET_DIR` 保证                                                                           |
+| 模型说 "no window bound"，转去 `list_windows`                        | `list_apps` 只给内置候选（公开 SDK 无法枚举应用）                                   | `list_apps` 标注「非完整列表」与 `hdc-direct shell 'bm dump -a'` 的查法；`get_app_state({app_ref:{bundle_id}})` 按包名绑定并透明拉起 |
+| 文本没进输入框                                                       | 输入法吞掉粘贴键或键注入                                                            | 看 `type` / `paste` 回执的 `landed`：`not_detected` 已用原始键通道兜底；非 ASCII 报 `input_not_delivered`                            |
+| 应用启动后开关仍 ON、权限其实已撤销                                  | 插件启用态持久化                                                                    | `useOhosCuaPermissionReconcile` 启动回收（见本文 §3）                                                                                |
+| CUA 首次调用超时 / `helper_unavailable`                              | `:cua` 没被拉起，或 token 未生成                                                    | 看 `start.request` 是否被消费、`CuaHelperAbility onCreate` 与 `bridge ready`                                                         |
 
 ### 12.2 取证工具箱（按可靠性）
 
-| 工具                                                                                | 用途                            | 注意                                                                    |
-| ----------------------------------------------------------------------------------- | ------------------------------- | ----------------------------------------------------------------------- |
-| `ps -ef \| grep 'server.mjs'`                                                       | 最硬证据：MCP 是否真的 spawn    | 比面板可信；进程活着 = spawn 正常                                       |
-| `ps -ef \| grep ':cua'`                                                             | CUA Helper 是否在跑             | 只有调用过 CUA 才会出现；stop 后应消失                                  |
-| `~/.zcode/cli/rollout/model-io-<sessionId>.jsonl`（开发态在 `cli/debug/`）          | 唯一能证明「模型发了什么」      | 区分模型能力问题与 harness 丢参                                         |
-| MCP 面板                                                                            | 服务器连接状态                  | 面板与故障排查走独立进程；面板绿 ≠ 会话工具面有                         |
-| `devecocli log --bundle-name io.github.yuanbaobaoo.zcodex.dev --from 2m`            | 应用 hilog（含 main/host 转发） | 需 `DEVECO_CLI_CLT_PATH`；否则报 "DevEco Studio installation not found" |
-| `aa start … --ps zcode.selftest perm\|control\|screenshot\|record\|launch:<bundle>` | 免模型自检                      | 先 `aa force-stop`，否则不触发 onCreate；自检跑在 `:cua` 进程           |
-| 应用内 Bash（让 Agent 执行）                                                        | 读应用命名空间 `~/.zcode/...`   | shell 域读不到应用命名空间；反之亦然                                    |
+| 工具                                                                                | 用途                                                                      | 注意                                                                                           |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `hilog -x \| grep 'node child in worker'`                                           | 最硬证据：stdio MCP 是否已被 spawn 拦截转成 Worker 伪子进程（impl-03 §1） | 比面板可信；官方 stdio MCP 没有 `server.mjs` 子进程可看（`ps` 里出现 `server.mjs` 反而是异常） |
+| `ps -ef \| grep ':cua'`                                                             | CUA Helper 是否在跑                                                       | 只有调用过 CUA 才会出现；stop 后应消失                                                         |
+| `~/.zcode/cli/rollout/model-io-<sessionId>.jsonl`（开发态在 `cli/debug/`）          | 唯一能证明「模型发了什么」                                                | 区分模型能力问题与 harness 丢参                                                                |
+| MCP 面板                                                                            | 服务器连接状态                                                            | 面板与故障排查走独立进程；面板绿 ≠ 会话工具面有                                                |
+| `devecocli log --bundle-name io.github.yuanbaobaoo.zcodex.dev --from 2m`            | 应用 hilog（含 main/host 转发）                                           | 需 `DEVECO_CLI_CLT_PATH`；否则报 "DevEco Studio installation not found"                        |
+| `aa start … --ps zcode.selftest perm\|control\|screenshot\|record\|launch:<bundle>` | 免模型自检                                                                | 先 `aa force-stop`，否则不触发 onCreate；自检跑在 `:cua` 进程                                  |
+| 应用内 Bash（让 Agent 执行）                                                        | 读应用命名空间 `~/.zcode/...`                                             | shell 域读不到应用命名空间；反之亦然                                                           |
 
 ### 12.3 复现与自检命令
 
 下例用 dev 包名；正式包去掉 `.dev`。
 
 ```bash
-# MCP 与 CUA 进程是否真的起来
-hdc-direct shell "ps -ef | grep -E 'node .*server.mjs' | grep -v grep"
+# stdio MCP 拦截与 CUA Helper 是否真的起来
+hdc-direct shell "hilog -x | grep 'node child in worker'"
 hdc-direct shell "ps -ef | grep ':cua' | grep -v grep"
 
 # 免模型自检（先 force-stop）

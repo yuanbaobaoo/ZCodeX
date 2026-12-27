@@ -115,6 +115,9 @@ product/target 的条目在 `build-profile.template.json5` 与 `entry/build-prof
 不会在构建中途开始下载 2GB 级工具链。另外两类输入（Electron 运行时、原生编译输入）同一规则：
 `ohos:setup` 取，构建期只校验。
 
+机器上已有别处安装的 CLT（DevEco Studio 自带、手工解包等）时，把根目录写进 `.env` 的
+`DEVECO_CLI_CLT_PATH`（或 export 同名变量）：`ohos:setup` 探测到有效路径就复用它，不重复下载。
+
 发现逻辑（第 1–2 步）在 `packages/desktop/scripts/ohos-env.ts`，与 tesslo 项目的解析链
 （`commandLineToolCandidates` 同策略）对齐；缓存与下载（第 3–4 步）在 `ohos-clt.ts`。不做 `~/command-line-tools`
 这类机器路径猜测——没有生产者的落点只会误导。
@@ -193,6 +196,60 @@ OHOS 自有脚本统一为 TypeScript（`strict`，无隐式 any 例外），由
 `ohos-<主题>.ts` 是**被入口 import 的适配模块**（env / clt / native-deps / version / dev-identity），
 没有 CLI 入口。`build-ohos-native.ts`、`fetch-ohos-runtime.ts` 同样是入口，保持"动作在前"。
 
+#### Windows 实测环境
+
+两套实测环境记录在案（均为 Git Bash + Windows 11）：
+
+| 环境 | 工具链版本                                                            | 覆盖范围                                    |
+| ---- | --------------------------------------------------------------------- | ------------------------------------------- |
+| A    | CLT windows-x64 26.0.0.865                                            | 构建到未签名 HAP（`ohos:bundle` 全链）      |
+| B    | CLT windows-x64 26.0.1.450（hvigor 6.26.22、Node 24.9.0、JDK 25.0.2） | `pnpm ohos:release`（release 签名组）端到端 |
+
+环境 A 的事实：
+
+- CLT 由 `ohos-clt.ts` 自动获取：GitCode `ohos-tools` Release `v26.0` 的
+  `commandline-tools-windows-x64-26.0.0.865.zip.part1` / `.part2`（各 1298MB），逐卷 sha256 校验后流式
+  合并、解压到 `packages/desktop/.cache/ohos-clt/26.0.0.865/`。
+- Windows 包与 POSIX 包的**目录事实**不同，适配依据就在这里：`bin/` 只有 `.bat`（没有无扩展名的
+  `hvigorw`/`ohpm`），`sdk/default/openharmony/native/llvm/bin` 里唯一可执行的是 `clang.exe`
+  （同名目标包装器是无扩展名的 171 字节 `#!/bin/sh` 脚本，Windows 上不可执行），`native/sysroot` 与
+  `libasset_ndk.z.so` 齐全，`toolchains/hdc.exe` 存在，`tool/node/node.exe` 供 hvigor 使用。
+- 全链路实测通过：workspace 构建 → desktop tsup+vite → agent bundle → 三个原生产物（均 ELF64
+  AArch64，`e_machine=0xB7`）→ `hvigorw assembleHap`（4 分 05 秒 / 3 分 31 秒 / 4 分 01 秒三次实测）
+  → `dist/ZCode-4.0.0-ohos-arm64-unsigned.hap`（523MB）+ `artifact-name.txt`。
+- 原生编译输入由缓存自动补齐：该机 Node 安装没有 `include/node`，首次构建自动下载 Node 24.9.0 头文件与
+  sqlite 融合源到 `packages/desktop/.cache/ohos-native/`，之后复用；全程没有为输入设置任何环境变量。
+- 清空环境实测：删 `.env` 与两个 cache 后跑 `pnpm ohos:setup` → 获取 CLT（**9 分 06 秒**，
+  含下载/校验/解压）并回写 `.env`；随后 `pnpm ohos:bundle` → `BUILD SUCCESSFUL 4 分 01 秒`，
+  sha256 `024ea443…303cf8`。全过程只靠 `.env`，没有 export 任何 OHOS 变量。
+- HAP 内 `electron` 启动器的**可执行位**不由宿主文件系统决定：NTFS 没有 POSIX 权限位，Windows 解包
+  不做 `chmod`；实测 HAP 的 zip 条目里没有任何 unix 权限位（`bsdtar` 对所有 libs 条目统一显示
+  `-rw-rw-r--`），Windows 解包不做 `chmod` 不改变打包结果。
+
+环境 B 的事实：
+
+- `pnpm ohos:release`（release 签名组）端到端跑通：未签名 HAP（hvigor 约 3 分钟）→ 签名 HAP（约 24 秒）
+  → installer 模式 `.app` 打包 → app 级签名 → `verify-app` 通过；全程约 10 分钟；`.app` 164MB，
+  `distributionType: developer_id`。三个厂商 jar（`binary-sign-tool`、`app_packing_tool`、
+  `hap-sign-tool`）在 JDK 25 上运行。
+- `pnpm ohos:bundle` 产物 `zcode-release-unsigned.hap` 约 552MB，与 CI（Linux）产物体积差在 0.1% 以内。
+
+#### Windows 当前限制
+
+- **`pnpm ohos:run` 在 Windows 上开箱不可用**，两个独立缺陷：
+  1. `ohos-signing.ts` 以 `spawnSync` 无 shell 启动 `devecocli`，npm 全局安装在 Windows 上是 `.cmd`
+     shim，报 `spawnSync devecocli ENOENT`；
+  2. 与平台无关的签名组错配：脚本以 `--product default` 生成调试材料，devecocli 把签名组 `default`
+     写进 `build-profile.json5`，而 dev 流程随后要求名为 `dev` 的组，报
+     `build-profile.json5 没有 signingConfigs['dev']（已有：release / default）`。
+- **`ohos:sign` 的 dev 材料自动生成在 Windows 上同样踩缺陷 1**；缺陷 2 对所有平台成立。
+  可用的 dev 装机手动序列见「签名」。
+- Git Bash 下 `tar` 解析到 GNU tar（`/usr/bin/tar`），解不了脚本要解的 `.zip`
+  （`fetch-ohos-runtime.ts` / `ohos-native-deps.ts` / `ohos-clt.ts` 直接 spawn `tar`）；把一个只含
+  `C:\Windows\System32\tar.exe`（bsdtar，名为 `tar.exe`）的目录放到 `PATH` 最前绕开。
+- Git Bash 下 `hdc file send` / `file recv` 需要 `MSYS_NO_PATHCONV=1`，且先 `hdc tconn <ip:port>`、
+  命令带 `-t <ip:port>`（见 [impl-07](impl-07-设备通道与调试.md)「取证命令」）。
+
 ### 原生编译输入从哪来（Node 头文件 / sqlite 融合源）
 
 三个原生产物要编译，但有两样输入仓库**不收录**：`sqlite3.c`（被 `native/ohos-zcode-sqlite/.gitignore`
@@ -210,35 +267,6 @@ OHOS 自有脚本统一为 TypeScript（`strict`，无隐式 any 例外），由
 CI 仍可用位置参数指定融合源（`native/ohos-zcode-sqlite/build.sh <目录>`，等价 `--sqlite-src`），
 其余情况一律走上面的默认链。手工预热缓存：`node packages/desktop/scripts/ohos-native-deps.ts`。
 
-未验证项（Windows 只做了构建机侧的脚本级验证，装机行为仍需真机确认）：
-
-- HAP 内 `electron` 启动器的**可执行位**：NTFS 没有 POSIX 权限位，解包时无法 `chmod +x`，该位最终由 hvigor
-  打包阶段决定。实测 HAP 的 zip 条目里没有任何 unix 权限位（`bsdtar` 对所有 libs 条目统一显示
-  `-rw-rw-r--`），说明执行位本来就不由宿主文件系统决定，Windows 解包不做 `chmod` 不改变打包结果；
-  真机上 `utilityProcess` 经它 re-exec 是否正常仍需装机确认。
-- `ohos:sign` 在 Windows 上的 SignHap 行为：`hvigorw` 经 `cmd.exe` 调用已适配，签名本身未在 Windows 验证。
-- `pnpm ohos:run` 的装机链路：工具解析与 hdc 调用已在 Windows 验证到“设备列表为空”这一步
-  （说明 CLT/hdc 正常、只是没有设备），真机装机与启动未验证。其中 `ohos:sign` 的 dev 材料生成会
-  `spawnSync("devecocli")`，npm 全局安装在 Windows 上是 `.cmd` shim，这条调用在 Windows 上未验证。
-
-### Windows 环境实测记录（2026-11，CLT Windows x64 26.0.0.865）
-
-- CLT 由 `ohos-clt.ts` 自动获取：GitCode `ohos-tools` Release `v26.0` 的
-  `commandline-tools-windows-x64-26.0.0.865.zip.part1` / `.part2`（各 1298MB），逐卷 sha256 校验后流式
-  合并、解压到 `packages/desktop/.cache/ohos-clt/26.0.0.865/`。
-- Windows 包与 POSIX 包的**目录事实**不同，适配依据就在这里：`bin/` 只有 `.bat`（没有无扩展名的
-  `hvigorw`/`ohpm`），`sdk/default/openharmony/native/llvm/bin` 里唯一可执行的是 `clang.exe`
-  （同名目标包装器是无扩展名的 171 字节 `#!/bin/sh` 脚本，Windows 上不可执行），`native/sysroot` 与
-  `libasset_ndk.z.so` 齐全，`toolchains/hdc.exe` 存在，`tool/node/node.exe` 供 hvigor 使用。
-- 全链路实测通过：workspace 构建 → desktop tsup+vite → agent bundle → 三个原生产物（均 ELF64
-  AArch64，`e_machine=0xB7`）→ `hvigorw assembleHap`（4 分 05 秒 / 3 分 31 秒 / 4 分 01 秒三次实测）
-  → `dist/ZCode-4.0.0-ohos-arm64-unsigned.hap`（523MB）+ `artifact-name.txt`。
-- 原生编译输入由缓存自动补齐：该机 Node 安装没有 `include/node`，首次构建自动下载 Node 24.9.0 头文件与
-  sqlite 融合源到 `packages/desktop/.cache/ohos-native/`，之后复用；全程没有为输入设置任何环境变量。
-- 清空环境实测：删 `.env` 与两个 cache 后跑 `pnpm ohos:setup` → 获取 CLT（**9 分 06 秒**，
-  含下载/校验/解压）并回写 `.env`；随后 `pnpm ohos:bundle` → `BUILD SUCCESSFUL 4 分 01 秒`，
-  sha256 `024ea443…303cf8`。全过程只靠 `.env`，没有 export 任何 OHOS 变量。
-
 ### Electron 运行时从哪来
 
 `fetch-ohos-runtime.ts` 从 GitHub Release `tools` 下载 `electron-ohos-v40.0.1.20260928.2.zip`
@@ -247,27 +275,47 @@ CI 仍可用位置参数指定融合源（`native/ohos-zcode-sqlite/build.sh <�
 locales、vulkan。获取入口是 `pnpm ohos:setup`（也可单独跑该脚本）；构建命令只做存在性校验，
 缺了报错指向 `ohos:setup`。想换源用 `ZCODE_OHOS_ELECTRON_URL`。
 
+下载是单次 `fetch`，无重试、无断点续传，失败只报 `fetch failed`。`ZCODE_OHOS_ELECTRON_URL` 接受
+`file://` URL 指向本地已下载的原包，pinned sha256 照常校验——网络不稳时先把 zip 取到本地再走 `file://`。
+
 ### 签名
 
 HAP 级签名是独立步骤：`pnpm ohos:bundle` 只出未签名 HAP，`pnpm ohos:sign` 负责 HAP 签名。
 签名由 hvigor 的 SignHap 完成，材料来自 `packages/desktop/ohos/build-profile.json5` 的
 `app.signingConfigs[]`，由 product 的 `signingConfig` 字段选择（本机文件不入库，模板入库）。
 
-| 签名组    | 谁生成                                       | 用途                                          |
-| --------- | -------------------------------------------- | --------------------------------------------- |
-| `dev`     | `devecocli signature generate --product dev` | `ohos:run` 的 dev 包（按设备 UDID 授权）      |
-| `release` | 用户自备（app-dev 材料：p12 + cer + p7b）    | `ohos:release` / 正式包                       |
-| 其它名字  | 用户自备                                     | `ohos:sign -- --product <p> --signing <name>` |
+| 签名组    | 谁生成                                                                                                         | 用途                                          |
+| --------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `dev`     | `ohos:sign` 经 devecocli 生成，命令是 `devecocli signature generate --product default`（不是 `--product dev`） | `ohos:run` 的 dev 包（按设备 UDID 授权）      |
+| `release` | 用户自备（app-dev 材料：p12 + cer + p7b）                                                                      | `ohos:release` / 正式包                       |
+| 其它名字  | 用户自备                                                                                                       | `ohos:sign -- --product <p> --signing <name>` |
 
 - `ohos:sign` 默认 `--product dev --signing dev`；正式包用
   `pnpm ohos:sign -- --product release --signing release`。
 - dev 材料缺失/过期/未覆盖已连接设备时，`ohos:sign` 自动调 devecocli 生成（前置：已登录、
   实名、有团队、至少一台设备）；其余组只做存在性校验。`bundle` 不调用 devecocli、不碰设备。
+  脚本传给 devecocli 的是 `--product default`（devecocli 的默认 product），devecocli 会把名为
+  `default` 的签名组写进 `build-profile.json5`，而 dev 流程要求的是 `dev` 组
+  （`ohos-signing.ts` 的 `DEV_SIGNING_CONFIG`）——组名不一致时
+  `ohos:run` 报 `build-profile.json5 没有 signingConfigs['dev']（已有：release / default）`，
+  需要 `build-profile.json5` 里已有一组名为 `dev` 的材料（机器本机文件，不入库）。
+- **Windows 上 `ohos:sign` / `ohos:run` 的 dev 材料自动生成开箱不可用**（当前限制，见
+  「Windows 原生构建」）：`spawnSync devecocli ENOENT`（npm 全局安装是 `.cmd` shim）加上上面的
+  组名错配。可用的手动序列：
+
+  ```bash
+  pnpm ohos:bundle -- --product dev
+  # 在 packages/desktop/ohos 下执行；期间把 AppScope/app.json5 的 bundleName 临时设为
+  # dev 包名，结束后还原
+  devecocli signature generate --product default
+  pnpm ohos:sign -- --product dev --signing default
+  hdc -t <target> install -r packages/desktop/ohos/entry/build/dev/outputs/dev/zcode-dev-signed.hap
+  hdc -t <target> shell "aa start -a EntryAbility -b io.github.yuanbaobaoo.zcodex.dev"
+  ```
+
 - 签名材料目录跟随 devecocli 的 HOME：devecocli 按 `$HOME` 解析 `~/.config/deveco-cli` 与
-  `~/.ohos/config`，应用内的 devecocli 启动器把 `HOME` 指向真实 home
-  （[impl-07](impl-07-设备通道与调试.md) 「devecocli 的 HOME」），材料因此落在真实 home 的
-  `.ohos/config`。`ohos-signing.ts` 按同一 HOME 解析材料目录（`ZCODE_OHOS_DEVECOCLI_HOME`
-  优先，其次进程 `HOME`），不按应用沙箱的 `HOME` 找。
+  `~/.ohos/config`，材料落在执行它的环境的 home 的 `.ohos/config`（构建宿主上即用户 home）。
+  `ohos-signing.ts` 按进程 `HOME` 解析材料目录，不按应用沙箱的 `HOME` 找。
 - 材料按 product 泛化扫描：devecocli 生成的调试 profile 落在
   `<product>_<bundleName>_<hash>=.p7b`，product 名由 devecocli 决定（默认是 `default`）。
   判定不写死 `dev_` 前缀，按 `<product>_*` 扫描 `.p7b`，再用 profile 内嵌的
@@ -300,13 +348,14 @@ debug profile，不满足本地安装的 Developer ID 要求。
 
 随包 ELF 在真机上能否 exec，闸门是 **OHOS 二进制签名**：ELF 的 `.codesign` 段由 BinSec 的
 `CheckSigned` 校验，缺该段一律 EACCES。签名与路径、执行位、noexec 无关；执行位是 exec 的
-**必要非充分**条件（0755 仍会被拒）。应用的 bundle/el2/storage 挂载都没有 noexec。
+**必要非充分**条件（0755 仍会被拒）。应用的 bundle/el2/storage 挂载都没有 noexec。这条闸门只在
+Developer-ID 安装形态（`develop_tools_hap` 域）强制，两个安装形态的域对照见
+[impl-04](impl-04-权限文件与凭据.md)「两个 SELinux 域与二进制签名闸门」。
 
 **自签对象只有 ZCodeX 自己的随包资产**：HAP 内 `resfile/resources/tools` 下由 `build-ohos.ts`
 的 `stageTools()` 拷进去的 ELF。打包期不碰用户环境里的可执行文件（command-line-tools、brew、
-用户自己的工具链）：它们的可执行性由运行期解决——真实 CLT 的工具链 ELF 按需原地自签（判据是只读的
-`selfsign --check`，签名在同目录临时文件上完成后原子替换回真实文件，见 [impl-07](impl-07-设备通道与调试.md)
-「工具链 ELF 的按需原地自签」）。
+用户自己的工具链）：用户工具链 ELF 被签名闸门拦下时如何处理是 agent 的决策，知识在内置 skill
+`ohos-dev`（判据与处理路径见 [impl-07](impl-07-设备通道与调试.md)）。
 
 自签在打包期完成，零凭据。工具是 CLT 里的 `binary-sign-tool.jar`
 （`<CLT>/sdk/default/openharmony/toolchains/lib/binary-sign-tool.jar`，主类
@@ -378,6 +427,9 @@ CI 配置在 `.github/workflows/ohos-hap.yml`，要点：
 - CI 在构建后断言随包原生 ELF 的自签状态：HAP 内 `resources/resfile/resources/tools/**` 的每个 ELF
   都要有 `.codesign` 段且 `display-sign` 通过，并且要么无 `PT_INTERP`、要么其解释器在 OHOS 存在。
   断言失败时步骤以 `::error::` 报错并让 job 失败。
+- workflow 产出签名 `.app` 并发布 Release（含 `sha256.txt` 与 `ZCode-latest-ohos-arm64.app` 别名）。
+  当前已发布的 Release（`v4.2.0-ohos-patch1`）资产是未签名 HAP——签名 `.app` 这条发布路径还没有
+  产出过 Release。
 
 ## 什么进仓库、什么不进
 
@@ -422,7 +474,27 @@ CI 配置在 `.github/workflows/ohos-hap.yml`，要点：
 
 - `deviceTypes` 仅 `2in1`，用 Developer ID 证书 + Developer ID Profile 签名。
 - 产物是 `.app`（installer 模式：根目录 `manifest.json` + `Contents/<目录>/*.hap`），需 app 级签名（`hap-sign-tool sign-app`），内层 HAP 也需自身签名。
-- `.app` 不能 `hdc install`：用户在 设置 > 隐私和安全 > 高级 打开「允许来自非应用市场的应用」后本地安装。
+- `.app` 的装机走系统应用安装器：`hdc install` 装 `.app` 直接失败（9568446）。装法与实测行为见下「`.app` 装机路径」。
+
+### `.app` 装机路径（真机实测）
+
+环境：HUAWEI MateBook Pro / HAD-W24 7.0.0.136(SP7C00E100R13P5) / API 26。
+
+- 前置：设置 > 隐私和安全 > 高级 打开「允许来自非应用市场的应用」。
+- 安装器是 AppGallery 的 `appInstall4Developer` 模块，窗口标题「应用安装器」。它不能 `aa start` 拉起
+  （UIExtensionAbility，报 `10100102`）；对 `.app` 做隐式 `viewData` 打开只会弹系统「选择打开方式」
+  面板，没有系统处理器。
+- 触发方式：`.app` 放在用户 Downloads（`/storage/Users/currentUser/Download/…`）下，用户在
+  文件管理 → 下载 里双击该文件。Windows 宿主用 `hdc file send` 推文件时落到该目录的物理路径
+  `/storage/media/100/local/files/Docs/Download/…`（`hdc shell` 解析不了 `/storage/Users/currentUser`，
+  也读不到 GUI 侧 `/data/local/tmp` 的副本；见 [impl-07](impl-07-设备通道与调试.md)「取证命令」）。
+- 对话流：正在查验 → 应用卡片（版本、开发者、「应用市场无法验证…」提示 + 风险勾选，勾选后
+  「继续安装」可用）→ 系统提示「请输入锁屏密码」（设备锁屏凭据，由安装器索取；安全窗口，截图为
+  黑屏）→ 正在安装 → 安装成功。全程约 3 分钟。
+- 同 versionName/versionCode 的覆盖安装被接受，且是原地升级：只有 `updateTime` 变化，
+  `installTime`、uid、登录态与已授权限保留。
+- Developer-ID 签名组的 HAP 可以 `hdc install -r` 装机（debug 证书签的 HAP 不满足本地安装的
+  Developer ID 要求）。
 
 `pnpm ohos:release` 直接产出签名 `.app`（默认签名组 `release`），步骤是
 bundle(release, production) → HAP 签名（`release` 组）→ installer 模式 `.app` 打包 →
