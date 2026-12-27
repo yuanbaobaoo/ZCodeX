@@ -50,8 +50,8 @@ jobs:
           cache: pnpm
 
       # command-line-tools 自带 jbr；此步为保险（hvigor 找不到自带 jre 时兜底）。
-      # SDK 的 app_packing_tool / hap-sign-tool 是 Java 8 字节码（多版本条目最高 Java 21），
-      # temurin 17 满足要求；app 打包与 app 级签名都用这个 java。
+      # SDK 的 binary-sign-tool / hap-sign-tool 是 Java 8 字节码（多版本条目最高 Java 21），
+      # temurin 17 满足要求；随包 ELF 自签、app 级签名与验签都用这个 java。
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

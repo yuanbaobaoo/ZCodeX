@@ -118,7 +118,7 @@ if (options.dryRun) {
   log("dry-run", `node packages/desktop/scripts/sign-ohos.ts ${signArgs.join(" ")}`);
   log(
     "dry-run",
-    `app_packing_tool --mode installer --contents <tmp>/contents/${OHOS_MODULE_NAME} --out-path <tmp>/unsigned.app`,
+    `写 installer .app（manifest.json + Contents/${OHOS_MODULE_NAME}/<signed hap>）→ <tmp>/unsigned.app`,
   );
   log("dry-run", `hap-sign-tool sign-app -mode localSign -inForm zip → <tmp>/signed.app`);
   log("dry-run", `hap-sign-tool verify-app → <tmp>/cert-chain.cer + <tmp>/signed-profile.p7b`);

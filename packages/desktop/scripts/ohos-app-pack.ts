@@ -1,17 +1,18 @@
-// OHOS app 打包：installer 模式 `.app`（app_packing_tool）+ app 级签名（hap-sign-tool sign-app）+ 验签。
-// HAP 级签名由 hvigor 完成（sign-ohos.ts）；本模块只处理 `.app` 形态、app 级签名与验签（spec 01）。
+// OHOS app 打包：installer 模式 `.app`（manifest.json + Contents/<模块>/HAP）+ app 级签名（hap-sign-tool sign-app）+ 验签。
+// HAP 级签名由 hvigor 完成（sign-ohos.ts）；本模块只处理 `.app` 形态、app 级签名与验签。
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { copyFile, mkdir, open, readFile, rm } from "node:fs/promises";
+import { open, readFile, rm, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import process from "node:process";
-import { inflateRawSync } from "node:zlib";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { crc32, createDeflateRaw, deflateRawSync, inflateRawSync } from "node:zlib";
 
 import { findSigningConfigBlock, readStringField } from "./ohos-build-profile.ts";
 
-/** SDK 里的两个 jar（相对 CLT 根）。hvigorw assembleApp 出不了 installer 形态，直接调它们。 */
-export const APP_PACKING_TOOL_JAR = "sdk/default/openharmony/toolchains/lib/app_packing_tool.jar";
+/** SDK 里的 jar（相对 CLT 根）。hvigorw assembleApp 出不了 installer 形态，app 级签名直接调它。 */
 export const HAP_SIGN_TOOL_JAR = "sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar";
 
 /** installer 模式 manifest 的分发类型；本地安装（Developer ID）要求这个值。 */
@@ -41,6 +42,7 @@ export interface InstallerAppEntry {
   bundleName?: string;
   versionCode?: number;
   versionName?: string;
+  minAPIVersion?: number;
   path?: string;
   coreApp?: boolean;
 }
@@ -96,28 +98,6 @@ export function readAppSigningMaterial(
     },
     missing: [],
   };
-}
-
-/** app_packing_tool 的 installer 模式参数；`-h` / `--help` 不被识别，不要用来探测。 */
-export function buildAppPackingArgs({
-  contentsDir,
-  outPath,
-  force = true,
-}: {
-  contentsDir: string;
-  outPath: string;
-  force?: boolean;
-}): string[] {
-  return [
-    "--mode",
-    "installer",
-    "--contents",
-    contentsDir,
-    "--out-path",
-    outPath,
-    "--force",
-    String(force),
-  ];
 }
 
 /** hap-sign-tool sign-app 的参数（localSign + zip 形态）。 */
@@ -192,22 +172,216 @@ export function redactCommandArgs(args: string[]): string {
     .join(" ");
 }
 
-/** stage 目录结构：`&lt;workDir&gt;/contents/&lt;模块名&gt;/&lt;signed hap&gt;`，每应用一个直接子目录。 */
-export async function stageAppContents({
-  signedHapPath,
-  workDir,
+/** 生成 installer manifest 需要的 HAP app 字段（取自 HAP 内 module.json）。 */
+export interface HapAppInfo {
+  bundleName: string;
+  versionCode: number;
+  versionName: string;
+  minAPIVersion: number;
+}
+
+/** 从已签名 HAP 的 module.json 读 app 身份与 API 版本。 */
+export async function readHapAppInfo(hapPath: string): Promise<HapAppInfo> {
+  const handle = await open(hapPath, "r");
+  try {
+    const text = await readZipEntryText(handle, "module.json");
+    if (text === null) throw new Error(`${hapPath} 里没有 module.json，无法生成 installer manifest`);
+    const parsed = JSON.parse(text) as { app?: Record<string, unknown> };
+    const app = parsed.app;
+    const bundleName = typeof app?.bundleName === "string" ? app.bundleName : "";
+    const versionName = typeof app?.versionName === "string" ? app.versionName : "";
+    const versionCode = typeof app?.versionCode === "number" ? app.versionCode : Number.NaN;
+    const minAPIVersion = typeof app?.minAPIVersion === "number" ? app.minAPIVersion : Number.NaN;
+    if (
+      !bundleName ||
+      !versionName ||
+      !Number.isInteger(versionCode) ||
+      !Number.isInteger(minAPIVersion)
+    ) {
+      throw new Error(
+        `${hapPath} 的 module.json 缺少 app.bundleName/versionCode/versionName/minAPIVersion`,
+      );
+    }
+    return { bundleName, versionCode, versionName, minAPIVersion };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** installer 模式 `.app` 的 manifest.json，字段与 SDK 工具生成的一致。 */
+export function buildInstallerManifest({
+  appInfo,
   moduleName,
 }: {
-  signedHapPath: string;
-  workDir: string;
+  appInfo: HapAppInfo;
   moduleName: string;
-}): Promise<{ contentsDir: string; stagedHapPath: string }> {
-  const contentsDir = join(workDir, "contents");
-  const appDir = join(contentsDir, moduleName);
-  await mkdir(appDir, { recursive: true });
-  const stagedHapPath = join(appDir, basename(signedHapPath));
-  await copyFile(signedHapPath, stagedHapPath);
-  return { contentsDir, stagedHapPath };
+}): InstallerManifest {
+  return {
+    version: 1,
+    distributionType: APP_DISTRIBUTION_TYPE,
+    apps: [
+      {
+        bundleName: appInfo.bundleName,
+        versionCode: appInfo.versionCode,
+        versionName: appInfo.versionName,
+        minAPIVersion: appInfo.minAPIVersion,
+        path: `Contents/${moduleName}`,
+        coreApp: true,
+      },
+    ],
+  };
+}
+
+const ZIP_LOCAL_SIGNATURE = 0x04034b50;
+const ZIP_CENTRAL_SIGNATURE = 0x02014b50;
+const ZIP_EOCD_SIGNATURE = 0x06054b50;
+const ZIP_FLAG_UTF8 = 0x0800;
+const ZIP_VERSION = 20;
+const ZIP_METHOD_DEFLATE = 8;
+
+function dosDateTime(date = new Date()): { time: number; date: number } {
+  const year = Math.max(1980, date.getFullYear());
+  return {
+    time: (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1),
+    date: ((year - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate(),
+  };
+}
+
+async function deflateFile(
+  inputPath: string,
+  outputPath: string,
+): Promise<{ crc: number; compressedSize: number; uncompressedSize: number }> {
+  let crc = 0;
+  let uncompressedSize = 0;
+  const meter = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      crc = crc32(chunk, crc);
+      uncompressedSize += chunk.length;
+      callback(null, chunk);
+    },
+  });
+  await pipeline(createReadStream(inputPath), meter, createDeflateRaw(), createWriteStream(outputPath));
+  return { crc, compressedSize: (await stat(outputPath)).size, uncompressedSize };
+}
+
+/**
+ * 写 installer 模式 `.app`（zip）：`Contents/<模块名>/<signed hap>` + `manifest.json`，两条目均 deflate。
+ * 逐块读 HAP 压缩到临时文件，不把整包读进内存；写完后临时压缩文件删除。
+ */
+export async function writeInstallerApp({
+  signedHapPath,
+  moduleName,
+  manifest,
+  workDir,
+  outPath,
+}: {
+  signedHapPath: string;
+  moduleName: string;
+  manifest: InstallerManifest;
+  workDir: string;
+  outPath: string;
+}): Promise<void> {
+  const manifestBuffer = Buffer.from(JSON.stringify(manifest), "utf-8");
+  const manifestCompressed = deflateRawSync(manifestBuffer);
+  const compressedHapPath = join(workDir, "contents-hap.deflate");
+  let hapCompressed;
+  try {
+    hapCompressed = await deflateFile(signedHapPath, compressedHapPath);
+    const entries: Array<{
+      name: string;
+      crc: number;
+      compressedSize: number;
+      uncompressedSize: number;
+      sourcePath?: string;
+      data?: Buffer;
+    }> = [
+      {
+        name: `Contents/${moduleName}/${basename(signedHapPath)}`,
+        ...hapCompressed,
+        sourcePath: compressedHapPath,
+      },
+      {
+        name: "manifest.json",
+        crc: crc32(manifestBuffer),
+        compressedSize: manifestCompressed.length,
+        uncompressedSize: manifestBuffer.length,
+        data: manifestCompressed,
+      },
+    ];
+    const { time, date } = dosDateTime();
+    const handle = await open(outPath, "w");
+    try {
+      let offset = 0;
+      const write = async (buffer: Buffer): Promise<void> => {
+        await handle.write(buffer, 0, buffer.length, offset);
+        offset += buffer.length;
+      };
+      const centrals: Array<{ name: Buffer; localOffset: number; entry: (typeof entries)[number] }> =
+        [];
+      for (const entry of entries) {
+        const name = Buffer.from(entry.name, "utf-8");
+        const localOffset = offset;
+        const local = Buffer.alloc(30);
+        local.writeUInt32LE(ZIP_LOCAL_SIGNATURE, 0);
+        local.writeUInt16LE(ZIP_VERSION, 4);
+        local.writeUInt16LE(ZIP_FLAG_UTF8, 6);
+        local.writeUInt16LE(ZIP_METHOD_DEFLATE, 8);
+        local.writeUInt16LE(time, 10);
+        local.writeUInt16LE(date, 12);
+        local.writeUInt32LE(entry.crc >>> 0, 14);
+        local.writeUInt32LE(entry.compressedSize, 18);
+        local.writeUInt32LE(entry.uncompressedSize, 22);
+        local.writeUInt16LE(name.length, 26);
+        local.writeUInt16LE(0, 28);
+        await write(local);
+        await write(name);
+        if (entry.data) {
+          await write(entry.data);
+        } else if (entry.sourcePath) {
+          for await (const chunk of createReadStream(entry.sourcePath)) await write(chunk as Buffer);
+        }
+        centrals.push({ name, localOffset, entry });
+      }
+      const centralStart = offset;
+      for (const { name, localOffset, entry } of centrals) {
+        const central = Buffer.alloc(46);
+        central.writeUInt32LE(ZIP_CENTRAL_SIGNATURE, 0);
+        central.writeUInt16LE(ZIP_VERSION, 4);
+        central.writeUInt16LE(ZIP_VERSION, 6);
+        central.writeUInt16LE(ZIP_FLAG_UTF8, 8);
+        central.writeUInt16LE(ZIP_METHOD_DEFLATE, 10);
+        central.writeUInt16LE(time, 12);
+        central.writeUInt16LE(date, 14);
+        central.writeUInt32LE(entry.crc >>> 0, 16);
+        central.writeUInt32LE(entry.compressedSize, 20);
+        central.writeUInt32LE(entry.uncompressedSize, 24);
+        central.writeUInt16LE(name.length, 28);
+        central.writeUInt16LE(0, 30);
+        central.writeUInt16LE(0, 32);
+        central.writeUInt16LE(0, 34);
+        central.writeUInt16LE(0, 36);
+        central.writeUInt32LE(0, 38);
+        central.writeUInt32LE(localOffset, 42);
+        await write(central);
+        await write(name);
+      }
+      const centralSize = offset - centralStart;
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(ZIP_EOCD_SIGNATURE, 0);
+      eocd.writeUInt16LE(0, 4);
+      eocd.writeUInt16LE(0, 6);
+      eocd.writeUInt16LE(entries.length, 8);
+      eocd.writeUInt16LE(entries.length, 10);
+      eocd.writeUInt32LE(centralSize, 12);
+      eocd.writeUInt32LE(centralStart, 16);
+      eocd.writeUInt16LE(0, 20);
+      await write(eocd);
+    } finally {
+      await handle.close();
+    }
+  } finally {
+    await rm(compressedHapPath, { force: true });
+  }
 }
 
 // --- zip 读取（只读中央目录与目标条目，不整包进内存） ---
@@ -447,7 +621,7 @@ export function assertVerifyOutput({ status, output }: { status: number; output:
 }
 
 /**
- * installer 模式 `.app` 的完整流程：stage → 打包 → 校验 manifest → app 级签名 → 验签。
+ * installer 模式 `.app` 的完整流程：读 HAP 身份 → 生成 manifest 并写 zip → 校验 manifest → app 级签名 → 验签。
  * 中间产物都在 workDir 里；验签导出的 cert chain / profile 用完即删。
  */
 export async function packSignedApp(options: PackSignedAppOptions): Promise<PackSignedAppResult> {
@@ -463,13 +637,6 @@ export async function packSignedApp(options: PackSignedAppOptions): Promise<Pack
     log,
   } = options;
 
-  const appPackingTool = resolveOhosToolJar(cltRoot, APP_PACKING_TOOL_JAR);
-  if (!appPackingTool) {
-    throw new Error(
-      `command-line-tools 缺少 app_packing_tool（${join(cltRoot, APP_PACKING_TOOL_JAR)}）：` +
-        "重装 command-line-tools，或把 DEVECO_CLI_CLT_PATH 指到正确的根目录",
-    );
-  }
   const hapSignTool = resolveOhosToolJar(cltRoot, HAP_SIGN_TOOL_JAR);
   if (!hapSignTool) {
     throw new Error(
@@ -487,22 +654,23 @@ export async function packSignedApp(options: PackSignedAppOptions): Promise<Pack
     );
   }
 
+  const appInfo = await readHapAppInfo(signedHapPath);
+  const unsignedManifest = buildInstallerManifest({ appInfo, moduleName });
   const passwords = resolveSigningPasswords({ cltRoot, material });
   log?.("sign", `签名组 ${group} 的明文密码已就绪（不回显）`);
 
-  const { contentsDir } = await stageAppContents({ signedHapPath, workDir, moduleName });
   const unsignedApp = join(workDir, "unsigned.app");
-  log?.("pack", `app_packing_tool --mode installer → ${unsignedApp}`);
-  const packResult = runToolJar({
-    javaPath,
-    jarPath: appPackingTool,
-    args: buildAppPackingArgs({ contentsDir, outPath: unsignedApp }),
+  log?.(
+    "pack",
+    `installer .app → ${unsignedApp}（manifest.json + Contents/${moduleName}/${basename(signedHapPath)}）`,
+  );
+  await writeInstallerApp({
+    signedHapPath,
+    moduleName,
+    manifest: unsignedManifest,
+    workDir,
+    outPath: unsignedApp,
   });
-  if (packResult.status !== 0) {
-    throw new Error(
-      `app_packing_tool 失败（exit ${packResult.status}）：\n${packResult.output.trim()}`,
-    );
-  }
 
   const manifest = await readInstallerManifest(unsignedApp);
   assertDeveloperIdManifest(manifest);

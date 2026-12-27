@@ -1,24 +1,25 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
   APP_DISTRIBUTION_TYPE,
   assertDeveloperIdManifest,
   assertVerifyOutput,
-  buildAppPackingArgs,
+  buildInstallerManifest,
   buildSignAppArgs,
   buildVerifyAppArgs,
   packSignedApp,
   readAppSigningMaterial,
+  readHapAppInfo,
   readInstallerManifest,
   redactCommandArgs,
   resolveOhosToolJar,
   resolveSigningPasswords,
   runToolJar,
-  stageAppContents,
   VERIFY_SUCCESS_MARKER,
+  writeInstallerApp,
 } from "./ohos-app-pack.ts";
 import { distAppArtifactName, distArtifactName } from "./ohos-product.ts";
 
@@ -135,27 +136,37 @@ function buildStoredZip(entries) {
   return Buffer.concat([...locals, centralBuffer, eocd]);
 }
 
-describe("installer 打包参数", () => {
-  it("app_packing_tool 用 installer 模式，必填 --out-path，不带 -h/--help", () => {
-    const args = buildAppPackingArgs({ contentsDir: "/tmp/contents", outPath: "/tmp/out.app" });
-    expect(args).toEqual([
-      "--mode",
-      "installer",
-      "--contents",
-      "/tmp/contents",
-      "--out-path",
-      "/tmp/out.app",
-      "--force",
-      "true",
-    ]);
-    expect(args).not.toContain("-h");
-    expect(args).not.toContain("--help");
+describe("installer manifest 与 HAP 身份", () => {
+  const appInfo = {
+    bundleName: "io.github.yuanbaobaoo.zcodex",
+    versionCode: 40200503,
+    versionName: "4.2.0-ohos-patch3",
+    minAPIVersion: 60002022,
+  };
+
+  it("manifest 取 HAP 的 app 字段并标 developer_id", () => {
+    expect(buildInstallerManifest({ appInfo, moduleName: "zcode" })).toEqual({
+      version: 1,
+      distributionType: "developer_id",
+      apps: [{ ...appInfo, path: "Contents/zcode", coreApp: true }],
+    });
   });
 
-  it("force 可显式关掉", () => {
-    expect(buildAppPackingArgs({ contentsDir: "/c", outPath: "/o.app", force: false })).toContain(
-      "false",
+  it("从 HAP 的 module.json 读 app 字段", async () => {
+    const root = await makeRoot();
+    const hapPath = join(root, "zcode-release-signed.hap");
+    await writeFile(
+      hapPath,
+      buildStoredZip([{ name: "module.json", data: JSON.stringify({ app: appInfo }) }]),
     );
+    expect(await readHapAppInfo(hapPath)).toEqual(appInfo);
+  });
+
+  it("HAP 缺 module.json 时明确失败", async () => {
+    const root = await makeRoot();
+    const hapPath = join(root, "bad.hap");
+    await writeFile(hapPath, buildStoredZip([{ name: "other.json", data: "{}" }]));
+    await expect(readHapAppInfo(hapPath)).rejects.toThrow(/module\.json/u);
   });
 });
 
@@ -256,8 +267,8 @@ describe("签名材料读取", () => {
   it("材料齐备时解析出绝对路径与 material 目录", () => {
     const result = readAppSigningMaterial(buildProfileText(), "release", "/ohos");
     expect(result.missing).toEqual([]);
-    expect(result.material?.storeFile).toBe("/keys/app-dev.p12");
-    expect(result.material?.materialDir).toBe("/keys");
+    expect(result.material?.storeFile).toBe(resolve("/keys/app-dev.p12"));
+    expect(result.material?.materialDir).toBe(resolve("/keys"));
     expect(result.material?.keyAlias).toBe("app-dev");
   });
 });
@@ -268,7 +279,7 @@ describe("失败分支", () => {
       runToolJar({
         javaPath: "definitely-not-a-java-binary",
         jarPath: "/tmp/none.jar",
-        args: ["--mode", "installer"],
+        args: ["display-sign"],
       }),
     ).toThrow(/java|JDK/u);
   });
@@ -290,7 +301,7 @@ describe("失败分支", () => {
         workDir: root,
         outputPath: join(root, "signed.app"),
       }),
-    ).rejects.toThrow(/app_packing_tool/u);
+    ).rejects.toThrow(/hap-sign-tool/u);
   });
 
   it("manifest 不是 developer_id 时失败", () => {
@@ -322,18 +333,25 @@ describe("失败分支", () => {
   });
 });
 
-describe("stage 与 manifest 读取", () => {
-  it("stage 目录是每应用一个直接子目录", async () => {
+describe("写 installer .app 与 manifest 读取", () => {
+  it("写出的 installer .app 可按 manifest 回读，压缩临时文件不残留", async () => {
     const root = await makeRoot();
     const hap = join(root, "zcode-release-signed.hap");
     await writeFile(hap, "hap-bytes");
-    const { contentsDir, stagedHapPath } = await stageAppContents({
-      signedHapPath: hap,
-      workDir: join(root, "work"),
+    const workDir = join(root, "work");
+    await mkdir(workDir, { recursive: true });
+    const manifest = buildInstallerManifest({
+      appInfo: {
+        bundleName: "io.github.yuanbaobaoo.zcodex",
+        versionCode: 40200503,
+        versionName: "4.2.0-ohos-patch3",
+        minAPIVersion: 60002022,
+      },
       moduleName: "zcode",
     });
-    expect(contentsDir).toBe(join(root, "work", "contents"));
-    expect(stagedHapPath).toBe(join(contentsDir, "zcode", "zcode-release-signed.hap"));
+    const outPath = join(root, "out.app");
+    await writeInstallerApp({ signedHapPath: hap, moduleName: "zcode", manifest, workDir, outPath });
+    expect(await readInstallerManifest(outPath)).toEqual(manifest);
   });
 
   it("从 .app 里读回 manifest.json", async () => {

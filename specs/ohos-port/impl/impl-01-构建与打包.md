@@ -230,8 +230,7 @@ OHOS 自有脚本统一为 TypeScript（`strict`，无隐式 any 例外），由
 
 - `pnpm ohos:release`（release 签名组）端到端跑通：未签名 HAP（hvigor 约 3 分钟）→ 签名 HAP（约 24 秒）
   → installer 模式 `.app` 打包 → app 级签名 → `verify-app` 通过；全程约 10 分钟；`.app` 164MB，
-  `distributionType: developer_id`。三个厂商 jar（`binary-sign-tool`、`app_packing_tool`、
-  `hap-sign-tool`）在 JDK 25 上运行。
+  `distributionType: developer_id`。两个厂商 jar（`binary-sign-tool`、`hap-sign-tool`）在 JDK 25 上运行。
 - `pnpm ohos:bundle` 产物 `zcode-release-unsigned.hap` 约 552MB，与 CI（Linux）产物体积差在 0.1% 以内。
 
 #### Windows 当前限制
@@ -501,27 +500,20 @@ app 级签名 → 验签 → 复制到 `packages/desktop/dist/`。实现落点�
 `packages/desktop/scripts/ohos-app-pack.ts`（installer 打包 + app 级签名 + 验签）与
 `packages/desktop/scripts/release-ohos.ts`（编排）。
 
-### 为什么直接调 SDK jar
+### installer `.app` 的形态与生成
 
 CLT 26.0.1.450（hvigor 6.26.22）的 build-profile schema 不接受 `packOptions.installerMode`，
 `hvigor-ohos-plugin` 的 `PackageApp` 只产出 `--mode app` / `--mode fastApp`；
-`hvigorw assembleApp` 出不了 installer 模式 `.app`。installer 形态因此直接调 SDK 的两个 jar：
+`hvigorw assembleApp` 出不了 installer 模式 `.app`。CI 固定的 Linux CLT 26.0.0.851 的
+`app_packing_tool` 也没有 `--mode installer`。installer `.app` 因此由 `ohos-app-pack.ts` 直接写 zip
+（`Contents/<模块名>/<signed hap>` + `manifest.json`，两条目均 deflate），app 级签名与验签调
+SDK 的 `hap-sign-tool`：
 
-| 工具               | 位置                                                                |
-| ------------------ | ------------------------------------------------------------------- |
-| `app_packing_tool` | `<CLT>/sdk/default/openharmony/toolchains/lib/app_packing_tool.jar` |
-| `hap-sign-tool`    | `<CLT>/sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar`    |
+| 工具            | 位置                                                             |
+| --------------- | ---------------------------------------------------------------- |
+| `hap-sign-tool` | `<CLT>/sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar` |
 
-`app_packing_tool` 的真实用法（`-h` / `--help` 不被识别，会误落到 verify 模式，不要用它们探测）：
-
-```bash
-java -jar app_packing_tool.jar --mode installer --contents <目录> --out-path <file.app> [--force true|false]
-```
-
-- `--out-path` 必填；`--force` 默认 false。
-- `--contents` 下**每应用一个直接子目录**，子目录名会进 manifest 的 `apps[].path`。
-- 输出是 STORE ZIP（内层 HAP 不做二次压缩）。
-- installer 模式的 manifest 由工具自动生成，形状：
+manifest 的字段取自已签名 HAP 内 `module.json` 的 `app`，形状：
 
 ```json
 {
@@ -530,8 +522,8 @@ java -jar app_packing_tool.jar --mode installer --contents <目录> --out-path <
   "apps": [
     {
       "bundleName": "io.github.yuanbaobaoo.zcodex",
-      "versionCode": 40200501,
-      "versionName": "4.2.0-ohos-patch1",
+      "versionCode": 40200503,
+      "versionName": "4.2.0-ohos-patch3",
       "minAPIVersion": 60002022,
       "path": "Contents/zcode",
       "coreApp": true
@@ -540,8 +532,9 @@ java -jar app_packing_tool.jar --mode installer --contents <目录> --out-path <
 }
 ```
 
-`distributionType` 是 `developer_id`；`apps[].path` 是 `Contents/<子目录名>`；`coreApp` 为 true。
-`ohos-app-pack.ts` 在打包后回读 manifest，`distributionType` 不是 `developer_id` 即失败
+`version` 固定 1，`distributionType` 是 `developer_id`，`apps[].path` 是 `Contents/<模块名>`（`zcode`），
+`coreApp` 为 true；`bundleName` / `versionCode` / `versionName` / `minAPIVersion` 来自 HAP 的 `module.json`。
+`ohos-app-pack.ts` 写完 zip 后回读 manifest，`distributionType` 不是 `developer_id` 即失败
 （debug 组打出的包装不上）。
 
 `hap-sign-tool sign-app` 的必填参数集：
