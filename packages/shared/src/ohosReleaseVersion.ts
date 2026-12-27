@@ -64,7 +64,7 @@ function kindRank(kind: OhosReleaseVersionKind): number {
 /**
  * 发版资产名里的版本段：`baseVersion[-patchN|-fixN]`。
  * 例：`v4.0.0-ohos-patch3` → `4.0.0-patch3`；`v4.0.0` → `4.0.0`。
- * 用于 `ZCode-<version>-ohos-arm64-unsigned.hap` 的命名，和 tag 的 `-ohos-` 顺序解耦。
+ * 用于 `ZCodeX-<version>-ohos-arm64-unsigned.hap` 的命名，和 tag 的 `-ohos-` 顺序解耦。
  */
 export function ohosArtifactVersionFromTag(tag: string): string | null {
   const parsed = parseOhosReleaseVersion(tag);

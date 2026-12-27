@@ -97,6 +97,14 @@ export function resolveProductBuild({
   };
 }
 
+// OHOS 正式产物的文件名前缀；Preview 身份仍用桌面 productName（`ZCode Preview`）区分测试后端产物。
+export const OHOS_PRODUCTION_ARTIFACT_PREFIX = "ZCodeX";
+
+function artifactProductName(): string {
+  const identity = resolveDesktopProductIdentity(process.env);
+  return identity.flavor === "production" ? OHOS_PRODUCTION_ARTIFACT_PREFIX : identity.productName;
+}
+
 // dist 交付名：bundle 与 release 共用同一条命名规则。
 export function distArtifactName({
   releaseIdentity,
@@ -105,9 +113,8 @@ export function distArtifactName({
   releaseIdentity: OhosReleaseIdentity;
   unsigned: boolean;
 }): string {
-  const identity = resolveDesktopProductIdentity(process.env);
   const suffix = unsigned ? "-unsigned.hap" : ".hap";
-  return `${identity.productName}-${releaseIdentity.artifactVersion}-ohos-arm64${suffix}`;
+  return `${artifactProductName()}-${releaseIdentity.artifactVersion}-ohos-arm64${suffix}`;
 }
 
 // dist 交付名（installer 模式 `.app`）：与 HAP 共用同一条命名规则。
@@ -116,8 +123,7 @@ export function distAppArtifactName({
 }: {
   releaseIdentity: OhosReleaseIdentity;
 }): string {
-  const identity = resolveDesktopProductIdentity(process.env);
-  return `${identity.productName}-${releaseIdentity.artifactVersion}-ohos-arm64.app`;
+  return `${artifactProductName()}-${releaseIdentity.artifactVersion}-ohos-arm64.app`;
 }
 
 // 幂等补齐本机 build-profile 的 product/target；不覆盖用户维护的 signingConfigs。

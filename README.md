@@ -45,7 +45,7 @@ pnpm ohos:release            # 正式发布（固定 production）：默认 rele
 ```
 
 版本只在仓库根 `package.json` 里维护：`version` 是 zcode core（随上游同步），`ohos.patch` 是 OHOS
-补丁序号。`pnpm ohos:bundle` 直接从这两个字段拼出 `4.0.0-ohos-patch8` / `ZCode-4.0.0-patch8-…`；
+补丁序号。`pnpm ohos:bundle` 直接从这两个字段拼出 `4.0.0-ohos-patch8` / `ZCodeX-4.0.0-patch8-…`；
 `pnpm ohos:run` 用同一来源加 `-dev`，都不改 package.json。默认后端环境也不在构建脚本里——
 `ohos:bundle` 这行脚本自己带 `--env production`，要临时打测试后端就 `pnpm ohos:bundle -- --env test`。
 发版 = 改字段 → 提交 → 打 `v<versionName>` tag → push，CI 收到 tag 后执行 `pnpm ohos:release`（默认 `release` 签名组，产出签名 `.app`）。细节见
@@ -71,8 +71,8 @@ pnpm ohos:release            # 正式发布（固定 production）：默认 rele
 
 | 内容                                             | 链接                                                                                                                                                    |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 签名 `.app`（`latest` 别名，`.tar.gz` 内为 `.app`） | [ZCode-latest-ohos-arm64.app.tar.gz](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64.app.tar.gz)                 |
-| 未签名 HAP（`latest` 别名）                      | [ZCode-latest-ohos-arm64-unsigned.hap](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64-unsigned.hap)             |
+| 签名 `.app`（`latest` 别名，`.tar.gz` 内为 `.app`） | [ZCodeX-latest-ohos-arm64.app.tar.gz](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCodeX-latest-ohos-arm64.app.tar.gz)                 |
+| 未签名 HAP（`latest` 别名）                      | [ZCodeX-latest-ohos-arm64-unsigned.hap](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCodeX-latest-ohos-arm64-unsigned.hap)             |
 | 历史版本 / 校验文件                              | [Releases](https://github.com/yuanbaobaoo/ZCodeX/releases)（推 `v<versionName>` tag，CI 自动构建发布，附 sha256）                                       |
 
 Release 资产由 `ohos-hap.yml` 产出：installer 形态的签名 `.app`（`manifest.json` + `Contents/zcode/*.hap`）
@@ -83,7 +83,7 @@ Release 资产由 `ohos-hap.yml` 产出：installer 形态的签名 `.app`（`ma
 
 ### 安装签名 `.app`
 
-1. 解压下载的 `.app.tar.gz`（例如 `tar -xzf ZCode-latest-ohos-arm64.app.tar.gz`），得到同名的 `.app` 文件（`.app` 本身是单个安装包文件）。
+1. 解压下载的 `.app.tar.gz`（例如 `tar -xzf ZCodeX-latest-ohos-arm64.app.tar.gz`），得到同名的 `.app` 文件（`.app` 本身是单个安装包文件）。
 2. 首次安装前，在设备「设置 → 隐私和安全 → 高级」中打开「允许来自非应用市场的应用」。
 3. 把 `.app` 放到设备的「下载」目录：可在设备上用文件管理器移动；从电脑用 `hdc file send` 推送时写物理路径 `/storage/media/100/local/files/Docs/Download/`。
 4. 在设备上打开「文件管理 → 下载」，双击该 `.app`。
@@ -129,8 +129,8 @@ pnpm ohos:release                                       # 正式发布：签名 
 ```
 
 - `ohos:bundle` 只出未签名包：hvigor 用 `-p properties.enableSignTask=false` 关掉签名。产物是
-  `packages/desktop/dist/ZCode-<core>-patch<N>-ohos-arm64-unsigned.hap`（`ohos.patch = 0` 时是
-  `ZCode-<core>-ohos-arm64-unsigned.hap`），包内 `versionName` 是 `<core>-ohos-patch<N>`；版本段来自
+  `packages/desktop/dist/ZCodeX-<core>-patch<N>-ohos-arm64-unsigned.hap`（`ohos.patch = 0` 时是
+  `ZCodeX-<core>-ohos-arm64-unsigned.hap`），包内 `versionName` 是 `<core>-ohos-patch<N>`；版本段来自
   `package.json` 的 `version` + `ohos.patch`（发版 tag 同样由这两个字段派生）。`build-profile.json5`
   缺失时会自动从模板复制并按 product 补齐条目。
 - `ohos:sign` 再跑一次 `assembleHap`，命中增量后只重跑 SignHap（实测约 4s）。签名组与材料见[签名](#签名)；
@@ -141,7 +141,7 @@ pnpm ohos:release                                       # 正式发布：签名 
   dev 是 `entry/build/dev/outputs/dev/zcode-dev-{signed|unsigned}.hap`。
 - 内部流程：desktop 生产构建（tsup / vite，node20 兼容）→ 组装 resfile（含 io_uring 补丁，纯 Node）
   → 清 hvigor 缓存 → `assembleHap`（关签名）→ 落到 dist。
-- `ohos:release` 出 installer 模式签名 `.app`：`packages/desktop/dist/ZCode-<core>-patch<N>-ohos-arm64.app`，
+- `ohos:release` 出 installer 模式签名 `.app`：`packages/desktop/dist/ZCodeX-<core>-patch<N>-ohos-arm64.app`，
   内层 HAP 与 `.app` 各签一次（形态与工具参数见
   [impl-01](specs/ohos-port/impl/impl-01-构建与打包.md)「设备类型与本地安装」）。
 - 安装：dev 包 `pnpm ohos:sign` 后 `hdc install -r <signed hap>`（Windows 宿主的手动序列见

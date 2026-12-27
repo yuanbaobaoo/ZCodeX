@@ -25,9 +25,9 @@
 
 | 场景                      | versionName                 | versionCode   | 产物名                                            |
 | ------------------------- | --------------------------- | ------------- | ------------------------------------------------- |
-| `ohos:bundle`，patch = 8  | `4.0.0-ohos-patch8`         | 40,000,508    | `ZCode-4.0.0-patch8-ohos-arm64-unsigned.hap`      |
-| `ohos:bundle`，patch = 0  | `4.0.0`（基线，不带补丁号） | 40,000,000    | `ZCode-4.0.0-ohos-arm64-unsigned.hap`             |
-| `ohos:release`，patch = 8 | `4.0.0-ohos-patch8`         | 40,000,508    | `ZCode-4.0.0-patch8-ohos-arm64.app`               |
+| `ohos:bundle`，patch = 8  | `4.0.0-ohos-patch8`         | 40,000,508    | `ZCodeX-4.0.0-patch8-ohos-arm64-unsigned.hap`      |
+| `ohos:bundle`，patch = 0  | `4.0.0`（基线，不带补丁号） | 40,000,000    | `ZCodeX-4.0.0-ohos-arm64-unsigned.hap`             |
+| `ohos:release`，patch = 8 | `4.0.0-ohos-patch8`         | 40,000,508    | `ZCodeX-4.0.0-patch8-ohos-arm64.app`               |
 | `ohos:run`（dev）         | `4.0.0-ohos-patch8-dev`     | 1,000,000,000 | 不产资产，包名 `…zcodex.dev`、桌面名 `ZCodeX-dev` |
 
 - **versionCode 公式**：`(major*10000 + minor*100 + patch) * 1000 + seq`；seq 取值 base/dev = 0、fix = N（1–499）、patch = 500+N（501–999）。
@@ -60,17 +60,17 @@ CI（`.github/workflows/ohos-hap.yml`）在 tag 触发时执行 `pnpm ohos:relea
 
 | 资产                                                    | 内容                                                                             |
 | ------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `ZCode-<core>-patch<N>-ohos-arm64.app.tar.gz`           | 内含 installer 模式签名 `.app`（版本段来自 `package.json`）                      |
-| `ZCode-<core>-patch<N>-ohos-arm64-unsigned.hap`         | 未签名 HAP（与 `.app` 内层 HAP 同源）                                            |
-| `ZCode-latest-ohos-arm64.app.tar.gz`                    | 版本无关别名，指向最新一次发版的签名 `.app.tar.gz`                               |
-| `ZCode-latest-ohos-arm64-unsigned.hap`                  | 版本无关别名，指向最新一次发版的未签名 HAP                                       |
+| `ZCodeX-<core>-patch<N>-ohos-arm64.app.tar.gz`           | 内含 installer 模式签名 `.app`（版本段来自 `package.json`）                      |
+| `ZCodeX-<core>-patch<N>-ohos-arm64-unsigned.hap`         | 未签名 HAP（与 `.app` 内层 HAP 同源）                                            |
+| `ZCodeX-latest-ohos-arm64.app.tar.gz`                    | 版本无关别名，指向最新一次发版的签名 `.app.tar.gz`                               |
+| `ZCodeX-latest-ohos-arm64-unsigned.hap`                  | 版本无关别名，指向最新一次发版的未签名 HAP                                       |
 | `sha256.txt`                                            | 以上四个资产的 sha256                                                            |
 
 GitHub Release 不接受 `.app` 扩展名的资产，签名 `.app` 以同名 `.app.tar.gz` 发布（解压得到 `.app`）。
 签名材料由 GitHub Secrets 注入（p12 / cer / p7b、`material/{fd,ac,ce}`、DevEco 密文
 `storePassword` / `keyPassword`、`keyAlias`），缺任一项时 workflow 直接失败。
 发版后检查三项：run 成功；Release 资产齐全（上面五个）；
-`https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64.app.tar.gz`
+`https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCodeX-latest-ohos-arm64.app.tar.gz`
 返回 200/206。
 
 ### 客户端当前版本

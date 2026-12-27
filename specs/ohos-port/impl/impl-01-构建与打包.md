@@ -22,8 +22,8 @@ macOS / Linux / Windows 三个平台的开发者流程完全一致：`pnpm insta
 
 | 场景                                | versionName                 | versionCode   | 产物名                                            |
 | ----------------------------------- | --------------------------- | ------------- | ------------------------------------------------- |
-| `ohos:bundle`（release），patch = 8 | `4.0.0-ohos-patch8`         | 40,000,508    | `ZCode-4.0.0-patch8-ohos-arm64-unsigned.hap`      |
-| `ohos:bundle`（release），patch = 0 | `4.0.0`（基线，不带补丁号） | 40,000,000    | `ZCode-4.0.0-ohos-arm64-unsigned.hap`             |
+| `ohos:bundle`（release），patch = 8 | `4.0.0-ohos-patch8`         | 40,000,508    | `ZCodeX-4.0.0-patch8-ohos-arm64-unsigned.hap`      |
+| `ohos:bundle`（release），patch = 0 | `4.0.0`（基线，不带补丁号） | 40,000,000    | `ZCodeX-4.0.0-ohos-arm64-unsigned.hap`             |
 | `ohos:run`（dev）                   | `4.0.0-ohos-patch8-dev`     | 1,000,000,000 | 不产资产，包名 `…zcodex.dev`、桌面名 `ZCodeX-dev` |
 
 `pnpm ohos:bundle` 默认就是正式包：`ohos:bundle` 这行脚本在 `package.json` 里自带 `--env production`，
@@ -76,7 +76,7 @@ product/target 的条目在 `build-profile.template.json5` 与 `entry/build-prof
 
 | 文件                          | 内容                                                                  |
 | ----------------------------- | --------------------------------------------------------------------- |
-| `ZCode-<版本>-ohos-arm64.app` | installer 模式签名 `.app`（`manifest.json` + `Contents/zcode/*.hap`） |
+| `ZCodeX-<版本>-ohos-arm64.app` | installer 模式签名 `.app`（`manifest.json` + `Contents/zcode/*.hap`） |
 | `artifact-name.txt`           | 产物文件名（含换行），CI 用它定位交付物                               |
 
 版本段是 `package.json` 的 `version` + `ohos.patch`（`4.2.0` + patch 1 → `4.2.0-patch1`），
@@ -216,7 +216,7 @@ OHOS 自有脚本统一为 TypeScript（`strict`，无隐式 any 例外），由
   `libasset_ndk.z.so` 齐全，`toolchains/hdc.exe` 存在，`tool/node/node.exe` 供 hvigor 使用。
 - 全链路实测通过：workspace 构建 → desktop tsup+vite → agent bundle → 三个原生产物（均 ELF64
   AArch64，`e_machine=0xB7`）→ `hvigorw assembleHap`（4 分 05 秒 / 3 分 31 秒 / 4 分 01 秒三次实测）
-  → `dist/ZCode-4.0.0-ohos-arm64-unsigned.hap`（523MB）+ `artifact-name.txt`。
+  → `dist/ZCodeX-4.0.0-ohos-arm64-unsigned.hap`（523MB）+ `artifact-name.txt`。
 - 原生编译输入由缓存自动补齐：该机 Node 安装没有 `include/node`，首次构建自动下载 Node 24.9.0 头文件与
   sqlite 融合源到 `packages/desktop/.cache/ohos-native/`，之后复用；全程没有为输入设置任何环境变量。
 - 清空环境实测：删 `.env` 与两个 cache 后跑 `pnpm ohos:setup` → 获取 CLT（**9 分 06 秒**，
@@ -427,7 +427,7 @@ CI 配置在 `.github/workflows/ohos-hap.yml`，要点：
   都要有 `.codesign` 段且 `display-sign` 通过，并且要么无 `PT_INTERP`、要么其解释器在 OHOS 存在。
   断言失败时步骤以 `::error::` 报错并让 job 失败。
 - workflow 产出签名 `.app` 与未签名 HAP 并发布 Release（含 `sha256.txt`、
-  `ZCode-latest-ohos-arm64.app.tar.gz` 与 `ZCode-latest-ohos-arm64-unsigned.hap` 别名）。
+  `ZCodeX-latest-ohos-arm64.app.tar.gz` 与 `ZCodeX-latest-ohos-arm64-unsigned.hap` 别名）。
   GitHub Release 不允许 `.app` 扩展名的资产，签名 `.app` 装进同名 `.app.tar.gz` 发布。
 
 ## 什么进仓库、什么不进
@@ -597,7 +597,7 @@ pnpm ohos:release                    # 正式发布（固定 production；默认
 
 - `bundle` 用 `-p properties.enableSignTask=false` 关掉 hvigor 签名，只出 `*-unsigned.hap`；
   `sign` 再跑一次 `assembleHap`，命中增量后只重跑 SignHap（实测 ~4s）。
-- `release` 的交付物是 installer 模式签名 `.app`（`dist/ZCode-<版本>-ohos-arm64.app`），
+- `release` 的交付物是 installer 模式签名 `.app`（`dist/ZCodeX-<版本>-ohos-arm64.app`），
   内层 HAP 与 `.app` 各签一次；形态与工具参数见「设备类型与本地安装」。
 - `--hqf` 是 `run` 的增量分支：hqf 的打包与签名在 hvigor 里不可拆（SignHqf 由 signingConfig
   是否存在决定），实现集中在 `packages/desktop/scripts/ohos-hqf.ts`；无基线、未安装、有删除、

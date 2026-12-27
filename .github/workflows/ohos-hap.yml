@@ -270,14 +270,14 @@ jobs:
         with:
           name: ohos-app-signed
           path: |
-            packages/desktop/dist/ZCode-*-ohos-arm64.app.tar.gz
-            packages/desktop/dist/ZCode-*-ohos-arm64-unsigned.hap
+            packages/desktop/dist/ZCodeX-*-ohos-arm64.app.tar.gz
+            packages/desktop/dist/ZCodeX-*-ohos-arm64-unsigned.hap
             packages/desktop/dist/sha256.txt
           retention-days: 14
 
       # 版本无关的 latest 别名资产：README 的
-      # releases/latest/download/ZCode-latest-ohos-arm64.app.tar.gz 与
-      # releases/latest/download/ZCode-latest-ohos-arm64-unsigned.hap 直链始终可下载。
+      # releases/latest/download/ZCodeX-latest-ohos-arm64.app.tar.gz 与
+      # releases/latest/download/ZCodeX-latest-ohos-arm64-unsigned.hap 直链始终可下载。
       - name: Prepare latest alias artifact
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -285,10 +285,10 @@ jobs:
           cd packages/desktop/dist
           ARTIFACT="$(cat artifact-name.txt)"
           UNSIGNED_NAME="${ARTIFACT%.app}-unsigned.hap"
-          cp "${ARTIFACT}.tar.gz" ZCode-latest-ohos-arm64.app.tar.gz
-          sha256sum ZCode-latest-ohos-arm64.app.tar.gz >> sha256.txt
-          cp "$UNSIGNED_NAME" ZCode-latest-ohos-arm64-unsigned.hap
-          sha256sum ZCode-latest-ohos-arm64-unsigned.hap >> sha256.txt
+          cp "${ARTIFACT}.tar.gz" ZCodeX-latest-ohos-arm64.app.tar.gz
+          sha256sum ZCodeX-latest-ohos-arm64.app.tar.gz >> sha256.txt
+          cp "$UNSIGNED_NAME" ZCodeX-latest-ohos-arm64-unsigned.hap
+          sha256sum ZCodeX-latest-ohos-arm64-unsigned.hap >> sha256.txt
 
       # 同名 tag 重发时先删掉旧 Release，避免旧资产/旧说明残留。
       - name: Drop existing release for tag (re-release)
@@ -318,8 +318,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            packages/desktop/dist/ZCode-*-ohos-arm64.app.tar.gz
-            packages/desktop/dist/ZCode-*-ohos-arm64-unsigned.hap
+            packages/desktop/dist/ZCodeX-*-ohos-arm64.app.tar.gz
+            packages/desktop/dist/ZCodeX-*-ohos-arm64-unsigned.hap
             packages/desktop/dist/sha256.txt
           body_path: release-body.md
           generate_release_notes: false

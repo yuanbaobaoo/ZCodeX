@@ -228,16 +228,16 @@ describe("产物命名", () => {
   };
 
   it(".app 与 HAP 共用同一条命名规则", () => {
-    // 产物名按 ZCODE_ENV 选身份；release 固定 production（正式名 ZCode）。
+    // 产物名按 ZCODE_ENV 选身份；release 固定 production（正式名 ZCodeX）。
     const previous = process.env.ZCODE_ENV;
     process.env.ZCODE_ENV = "production";
     try {
-      expect(distAppArtifactName({ releaseIdentity })).toBe("ZCode-4.2.0-patch1-ohos-arm64.app");
+      expect(distAppArtifactName({ releaseIdentity })).toBe("ZCodeX-4.2.0-patch1-ohos-arm64.app");
       expect(distArtifactName({ releaseIdentity, unsigned: false })).toBe(
-        "ZCode-4.2.0-patch1-ohos-arm64.hap",
+        "ZCodeX-4.2.0-patch1-ohos-arm64.hap",
       );
       expect(distArtifactName({ releaseIdentity, unsigned: true })).toBe(
-        "ZCode-4.2.0-patch1-ohos-arm64-unsigned.hap",
+        "ZCodeX-4.2.0-patch1-ohos-arm64-unsigned.hap",
       );
     } finally {
       if (previous === undefined) delete process.env.ZCODE_ENV;
