@@ -427,7 +427,8 @@ CI 配置在 `.github/workflows/ohos-hap.yml`，要点：
   都要有 `.codesign` 段且 `display-sign` 通过，并且要么无 `PT_INTERP`、要么其解释器在 OHOS 存在。
   断言失败时步骤以 `::error::` 报错并让 job 失败。
 - workflow 产出签名 `.app` 与未签名 HAP 并发布 Release（含 `sha256.txt`、
-  `ZCode-latest-ohos-arm64.app` 与 `ZCode-latest-ohos-arm64-unsigned.hap` 别名）。
+  `ZCode-latest-ohos-arm64.app.zip` 与 `ZCode-latest-ohos-arm64-unsigned.hap` 别名）。
+  GitHub Release 不允许 `.app` 扩展名的资产，签名 `.app` 装进同名 `.app.zip` 发布。
 
 ## 什么进仓库、什么不进
 

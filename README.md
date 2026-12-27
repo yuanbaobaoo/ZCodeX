@@ -69,14 +69,15 @@ pnpm ohos:release            # 正式发布（固定 production）：默认 rele
 
 ## 下载
 
-| 内容                          | 链接                                                                                                                            |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| 签名 `.app`（`latest` 别名）  | [ZCode-latest-ohos-arm64.app](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64.app)       |
-| 未签名 HAP（`latest` 别名）   | [ZCode-latest-ohos-arm64-unsigned.hap](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64-unsigned.hap) |
-| 历史版本 / 校验文件           | [Releases](https://github.com/yuanbaobaoo/ZCodeX/releases)（推 `v<versionName>` tag，CI 自动构建发布，附 sha256）               |
+| 内容                                         | 链接                                                                                                                                              |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 签名 `.app`（`latest` 别名，`.zip` 内为 `.app`） | [ZCode-latest-ohos-arm64.app.zip](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64.app.zip)                 |
+| 未签名 HAP（`latest` 别名）                  | [ZCode-latest-ohos-arm64-unsigned.hap](https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64-unsigned.hap)       |
+| 历史版本 / 校验文件                          | [Releases](https://github.com/yuanbaobaoo/ZCodeX/releases)（推 `v<versionName>` tag，CI 自动构建发布，附 sha256）                                 |
 
 Release 资产由 `ohos-hap.yml` 产出：installer 形态的签名 `.app`（`manifest.json` + `Contents/zcode/*.hap`）
-与未签名 HAP，加 `sha256.txt`；CI 用仓库的 `release` 签名组做 HAP 级与 app 级签名。
+与未签名 HAP，加 `sha256.txt`；CI 用仓库的 `release` 签名组做 HAP 级与 app 级签名。GitHub Release
+不接受 `.app` 扩展名的资产，签名 `.app` 以同名 `.app.zip` 发布（解压得到 `.app`，再用系统应用安装器安装）。
 装机前确认签名 Profile 的 `allowed-acls` 覆盖应用申请的
 受限权限，缺哪条装机报 9568289，见[自行签名安装](#自行签名安装权限提示)。
 
