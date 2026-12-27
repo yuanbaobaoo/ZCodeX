@@ -56,17 +56,19 @@
 
 ### CI 产物
 
-CI（`.github/workflows/ohos-hap.yml`）在 tag 触发时执行 `pnpm ohos:release`，发布的是签名 `.app`：
+CI（`.github/workflows/ohos-hap.yml`）在 tag 触发时执行 `pnpm ohos:release`，发布签名 `.app` 与未签名 HAP：
 
-| 资产                                   | 内容                                                   |
-| -------------------------------------- | ------------------------------------------------------ |
-| `ZCode-<core>-patch<N>-ohos-arm64.app` | installer 模式签名 `.app`（版本段来自 `package.json`） |
-| `ZCode-latest-ohos-arm64.app`          | 版本无关别名，指向最新一次发版的 `.app`                |
-| `sha256.txt`                           | 上面两个 `.app` 的 sha256                              |
+| 资产                                                    | 内容                                                                 |
+| ------------------------------------------------------- | -------------------------------------------------------------------- |
+| `ZCode-<core>-patch<N>-ohos-arm64.app`                  | installer 模式签名 `.app`（版本段来自 `package.json`）               |
+| `ZCode-<core>-patch<N>-ohos-arm64-unsigned.hap`         | 未签名 HAP（与 `.app` 内层 HAP 同源）                                |
+| `ZCode-latest-ohos-arm64.app`                           | 版本无关别名，指向最新一次发版的 `.app`                              |
+| `ZCode-latest-ohos-arm64-unsigned.hap`                  | 版本无关别名，指向最新一次发版的未签名 HAP                           |
+| `sha256.txt`                                            | 以上四个资产的 sha256                                                |
 
 签名材料由 GitHub Secrets 注入（p12 / cer / p7b、`material/{fd,ac,ce}`、DevEco 密文
 `storePassword` / `keyPassword`、`keyAlias`），缺任一项时 workflow 直接失败。
-发版后检查三项：run 成功；Release 资产齐全（上面三项）；
+发版后检查三项：run 成功；Release 资产齐全（上面五个）；
 `https://github.com/yuanbaobaoo/ZCodeX/releases/latest/download/ZCode-latest-ohos-arm64.app`
 返回 200/206。
 

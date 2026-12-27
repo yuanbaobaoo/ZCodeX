@@ -190,6 +190,20 @@ jobs:
           # 版本来自 package.json；ZCODE_ENV 默认 production（release 自带），这里只留自动更新开关。
           ZCODE_AUTO_UPDATE: "1"
 
+      # bundle 阶段产出的未签名 HAP 留在 hvigor 输出目录；按交付名放进 dist，与签名 .app 一并发布。
+      - name: Stage unsigned OHOS HAP
+        run: |
+          set -euo pipefail
+          ARTIFACT="$(cat packages/desktop/dist/artifact-name.txt)"
+          UNSIGNED_NAME="${ARTIFACT%.app}-unsigned.hap"
+          SOURCE="packages/desktop/ohos/entry/build/release/outputs/release/zcode-release-unsigned.hap"
+          if [ ! -f "$SOURCE" ]; then
+            echo "::error::未找到未签名 HAP：$SOURCE"
+            exit 1
+          fi
+          cp "$SOURCE" "packages/desktop/dist/$UNSIGNED_NAME"
+          ls -la packages/desktop/dist
+
       # 随包原生 ELF 的自签断言：HAP 内 resources/resfile/resources/tools/** 的每个 ELF 要么
       # 带 .codesign 且 display-sign 通过（可在 OHOS 执行），要么是 OHOS 上无解释器的
       # glibc 动态 ELF（打包期按同一判定跳过，不带 .codesign）。
@@ -215,15 +229,18 @@ jobs:
           cd packages/desktop/dist
           ls -la
           ARTIFACT="$(cat artifact-name.txt)"
+          UNSIGNED_NAME="${ARTIFACT%.app}-unsigned.hap"
           case "$ARTIFACT" in
             *.app) ;;
             *) echo "::error::artifact-name.txt 不是 .app 产物：$ARTIFACT"; exit 1 ;;
           esac
-          if [ ! -f "$ARTIFACT" ]; then
-            echo "::error::dist 未找到产物 $ARTIFACT，实际内容: $(ls . | tr '\n' ' ' | cut -c1-200)"
-            exit 1
-          fi
-          sha256sum "$ARTIFACT" > sha256.txt
+          for file in "$ARTIFACT" "$UNSIGNED_NAME"; do
+            if [ ! -f "$file" ]; then
+              echo "::error::dist 未找到产物 $file，实际内容: $(ls . | tr '\n' ' ' | cut -c1-200)"
+              exit 1
+            fi
+          done
+          sha256sum "$ARTIFACT" "$UNSIGNED_NAME" > sha256.txt
           cat sha256.txt
 
       - name: Upload artifact
@@ -232,19 +249,24 @@ jobs:
           name: ohos-app-signed
           path: |
             packages/desktop/dist/ZCode-*-ohos-arm64.app
+            packages/desktop/dist/ZCode-*-ohos-arm64-unsigned.hap
             packages/desktop/dist/sha256.txt
           retention-days: 14
 
-      # 版本无关的 latest 别名资产：让 README 的
-      # releases/latest/download/ZCode-latest-ohos-arm64.app 直链始终可下载。
+      # 版本无关的 latest 别名资产：README 的
+      # releases/latest/download/ZCode-latest-ohos-arm64.app 与
+      # releases/latest/download/ZCode-latest-ohos-arm64-unsigned.hap 直链始终可下载。
       - name: Prepare latest alias artifact
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           set -e
           cd packages/desktop/dist
           ARTIFACT="$(cat artifact-name.txt)"
+          UNSIGNED_NAME="${ARTIFACT%.app}-unsigned.hap"
           cp "$ARTIFACT" ZCode-latest-ohos-arm64.app
           sha256sum ZCode-latest-ohos-arm64.app >> sha256.txt
+          cp "$UNSIGNED_NAME" ZCode-latest-ohos-arm64-unsigned.hap
+          sha256sum ZCode-latest-ohos-arm64-unsigned.hap >> sha256.txt
 
       # 同名 tag 重发时先删掉旧 Release，避免旧资产/旧说明残留。
       - name: Drop existing release for tag (re-release)
@@ -275,6 +297,7 @@ jobs:
         with:
           files: |
             packages/desktop/dist/ZCode-*-ohos-arm64.app
+            packages/desktop/dist/ZCode-*-ohos-arm64-unsigned.hap
             packages/desktop/dist/sha256.txt
           body_path: release-body.md
           generate_release_notes: false
